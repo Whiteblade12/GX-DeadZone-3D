@@ -1,0 +1,15 @@
+{
+  "name": "GXDeadZone",
+  "appName": "GX Dead Zone 3D",
+  "packageName": "com.godex.gxfps",
+  "mainActivity": "com.godex.gxfps.GameActivity",
+  "versionCode": 4,
+  "versionName": "3.0",
+  "minSdk": 26,
+  "targetSdk": 34,
+  "manifest": "AndroidManifest.xml",
+  "sourceDir": "src",
+  "resDir": "res",
+  "language": "java",
+  "dependencies": []
+}

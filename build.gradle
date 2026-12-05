@@ -1,0 +1,29 @@
+plugins {
+    id 'com.android.application' version '7.4.2'
+}
+
+android {
+    namespace 'com.godex.gxfps'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.godex.gxfps"
+        minSdk 26
+        targetSdk 34
+        versionCode 4
+        versionName "3.0"
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
