@@ -9,13 +9,14 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 /**
- * Main fullscreen host activity for GX Dead Zone v3.0 (True 3D OpenGL ES 2.0).
- * Layers the native-resolution 2D HudView directly above the 3D GLSurfaceView.
+ * Main Fullscreen Host Activity for GX Dead Zone v4.0 - Battlegrounds 3D (Free Fire Edition).
+ * Layers the native-resolution 2D Pro HUD directly above the True-3D OpenGL ES 2.0 GLSurfaceView.
  */
 public class GameActivity extends Activity {
 
     private static final int IMMERSIVE_STICKY = 0x00001000; // View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
 
+    private SoundEngine sound;
     private GameState gameState;
     private GameView glView;
     private HudView hudView;
@@ -26,9 +27,10 @@ public class GameActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
-        gameState = new GameState(this);
-        glView = new GameView(this, gameState);
+        sound = new SoundEngine();
+        gameState = new GameState(this, sound);
         hudView = new HudView(this, gameState);
+        glView = new GameView(this, gameState, hudView);
 
         FrameLayout root = new FrameLayout(this);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -61,7 +63,6 @@ public class GameActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (gameState != null) gameState.startSound();
         if (glView != null) glView.onResume();
         if (hudView != null) hudView.invalidate();
     }
@@ -69,8 +70,14 @@ public class GameActivity extends Activity {
     @Override
     protected void onPause() {
         if (gameState != null) {
-            gameState.clearInput();
-            gameState.stopSound();
+            synchronized (gameState) {
+                gameState.moveJoyX = 0f;
+                gameState.moveJoyY = 0f;
+                gameState.fireHeld = false;
+                if (gameState.screen == GameState.SCREEN_PLAYING) {
+                    gameState.screen = GameState.SCREEN_PAUSED;
+                }
+            }
         }
         if (glView != null) glView.onPause();
         super.onPause();
@@ -79,15 +86,24 @@ public class GameActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (gameState != null) {
-            if (gameState.state == GameState.MENU && gameState.showHelp) {
-                gameState.showHelp = false;
-                if (hudView != null) hudView.invalidate();
-                return;
-            }
-            if (gameState.state != GameState.MENU) {
-                gameState.returnToLobby();
-                if (hudView != null) hudView.invalidate();
-                return;
+            synchronized (gameState) {
+                if (gameState.screen == GameState.SCREEN_HOWTO) {
+                    gameState.screen = GameState.SCREEN_LOBBY;
+                    if (hudView != null) hudView.invalidate();
+                    return;
+                }
+                if (gameState.screen == GameState.SCREEN_PLAYING) {
+                    gameState.screen = GameState.SCREEN_PAUSED;
+                    if (hudView != null) hudView.invalidate();
+                    return;
+                }
+                if (gameState.screen == GameState.SCREEN_PAUSED
+                        || gameState.screen == GameState.SCREEN_GAMEOVER
+                        || gameState.screen == GameState.SCREEN_VICTORY) {
+                    gameState.screen = GameState.SCREEN_LOBBY;
+                    if (hudView != null) hudView.invalidate();
+                    return;
+                }
             }
         }
         super.onBackPressed();

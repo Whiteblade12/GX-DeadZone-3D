@@ -2,10 +2,10 @@ package com.godex.gxfps;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -13,786 +13,838 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /**
- * Modern Tactical FPS Lobby & Combat HUD overlay (native full-screen resolution).
- * Handles all touch input in view coordinates with deterministic layout rects:
- * - Live 3D Lobby: 3 Location Cards, 3 Weapon Preview Tabs, 360\u00B0 Operator Spin,
- *   HOW TO PLAY tactical briefing modal, and DEPLOY (PLAY) CTA button.
- * - Combat HUD: Vital bar with damage trail, directional hit indicator, headshot
- *   crosshair, kill-feed, rotating radar, weapon bar, and aim-while-firing touch!
+ * GX Dead Zone v4.0 - Free Fire Pro Battlegrounds HUD & Interactive 3D Lobby Overlay.
+ * All UI drawing and multi-touch hit-testing use view pixel coordinates (getWidth x getHeight)
+ * for 100% reliable touch alignment across every Android phone & tablet screen ratio.
  */
 public class HudView extends View {
 
     private final GameState gs;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rf = new RectF();
     private final Path path = new Path();
-    private final RectF rect = new RectF();
-    private final RectF barRect = new RectF();
 
-    // Deterministic UI hit rects (computed in view pixel space)
-    private final RectF btnPlay = new RectF();
-    private final RectF btnHelp = new RectF();
-    private final RectF btnBack = new RectF();
-    private final RectF helpPanel = new RectF();
-    private final RectF[] mapCards = {new RectF(), new RectF(), new RectF()};
-    private final RectF[] wepTabs = {new RectF(), new RectF(), new RectF()};
-    private final RectF[] hudWepSlots = {new RectF(), new RectF(), new RectF()};
-    private final RectF btnHudLobby = new RectF();
-    private final RectF btnOverRetry = new RectF();
-    private final RectF btnOverLobby = new RectF();
+    // Lobby / Modal Buttons
+    private final RectF[] rModeCards = {new RectF(), new RectF(), new RectF()};
+    private final RectF rStartMatch = new RectF();
+    private final RectF rHowTo = new RectF();
+    private final RectF rSoundBtn = new RectF();
+    private final RectF rBackLobby = new RectF();
+    private final RectF rResume = new RectF();
+    private final RectF rRestart = new RectF();
+    private final RectF rQuitLobby = new RectF();
 
-    private int pressedId = 0; // visual press state for lobby buttons
-    private int moveId = -1, lookId = -1, fireId = -1, spinId = -1;
-    private float joyX0, joyY0, joyX, joyY;
+    // In-Game Pro Free Fire HUD Controls
+    private final RectF rPause = new RectF();
+    private final RectF rCamMode = new RectF();      // TPP / FPP toggle
+    private final RectF rWeaponCard = new RectF();   // Top-right weapon box (tap to cycle)
+    private final RectF rReloadBtn = new RectF();    // Reload 'R' button
+    private final RectF[] rSlotPills = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
+
+    private final RectF rSprintBtn = new RectF();    // RUN >> Auto-Sprint
+    private final RectF rLeftFire = new RectF();     // Claw / Left Fire
+    private final RectF rRightFire = new RectF();    // Main Drag-Headshot Fire!
+    private final RectF rScopeBtn = new RectF();     // ADS / 4x Scope
+    private final RectF rJumpBtn = new RectF();      // Jump
+    private final RectF rCrouchBtn = new RectF();    // Crouch
+    private final RectF rGlooBtn = new RectF();      // Deploy 3D Gloo Wall Shield!
+    private final RectF rMedkitBtn = new RectF();    // Quick Heal Medkit
+    private final RectF rDriveBtn = new RectF();     // Contextual DRIVE / EXIT Vehicle!
+
+    // Multi-touch pointer tracking (supports simultaneous Move + Look + Fire/Jump/Scope/Gloo!)
+    private int movePtr = -1;
+    private float joyCenterX, joyCenterY, joyRadius;
+    private float joyKnobX, joyKnobY;
+
+    private int lookPtr = -1;
     private float lastLookX, lastLookY;
+
+    private int rightFirePtr = -1;
     private float lastFireX, lastFireY;
-    private float lastSpinX;
+    private int leftFirePtr = -1;
 
-    private static final float[][] WEP_STATS = {
-        {0.48f, 0.68f, 0.62f}, // M9 Tactical: Dmg, FireRate, Range
-        {0.96f, 0.34f, 0.38f}, // M870 Breacher
-        {0.68f, 0.94f, 0.86f}  // MK18 Carbine
-    };
-
-    public HudView(Context context, GameState gs) {
-        super(context);
+    public HudView(Context ctx, GameState gs) {
+        super(ctx);
         this.gs = gs;
-        setBackgroundColor(0x00000000);
         tp.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        setFocusable(true);
-        setFocusableInTouchMode(true);
     }
 
-    private void computeLayout(int W, int H) {
-        float u = H / 540f;
-        float pad = 20f * u;
-
-        // Lobby left: 3 Location selector cards
-        float cardW = Math.min(255f * u, W * 0.28f);
-        float cardH = 66f * u;
-        float startY = 178f * u;
-        for (int i = 0; i < 3; i++) {
-            float top = startY + i * (cardH + 10f * u);
-            mapCards[i].set(pad, top, pad + cardW, top + cardH);
-        }
-
-        // Lobby right: Weapon loadout preview tabs + HOW TO PLAY + DEPLOY (PLAY)
-        float rW = Math.min(295f * u, W * 0.32f);
-        float rx1 = W - pad;
-        float rx0 = rx1 - rW;
-        float tabGap = 6f * u;
-        float tabW = (rW - tabGap * 2f) / 3f;
-        float tabY = 122f * u;
-        for (int i = 0; i < 3; i++) {
-            float tx = rx0 + i * (tabW + tabGap);
-            wepTabs[i].set(tx, tabY, tx + tabW, tabY + 42f * u);
-        }
-
-        btnHelp.set(rx0, H - 156f * u, rx1, H - 104f * u);
-        btnPlay.set(rx0, H - 92f * u, rx1, H - 22f * u);
-
-        // Help modal & Back button
-        float mw = Math.min(720f * u, W * 0.84f);
-        float mh = 400f * u;
-        helpPanel.set(W * 0.5f - mw * 0.5f, H * 0.5f - mh * 0.5f,
-                      W * 0.5f + mw * 0.5f, H * 0.5f + mh * 0.5f);
-        btnBack.set(W * 0.5f - 135f * u, helpPanel.bottom - 68f * u,
-                    W * 0.5f + 135f * u, helpPanel.bottom - 16f * u);
-
-        // In-game HUD: Lobby/Menu button & 3 quick-weapon slots
-        float radarSize = Level.N * 4.8f * u;
-        btnHudLobby.set(W - pad - radarSize - 92f * u, pad, W - pad - radarSize - 12f * u, pad + 38f * u);
-
-        float slotW = 86f * u, slotH = 38f * u, slotGap = 8f * u;
-        float totalSW = slotW * 3f + slotGap * 2f;
-        float sx0 = W * 0.5f - totalSW * 0.5f;
-        for (int i = 0; i < 3; i++) {
-            float x = sx0 + i * (slotW + slotGap);
-            hudWepSlots[i].set(x, H - 52f * u, x + slotW, H - 52f * u + slotH);
-        }
-
-        // Game Over buttons
-        btnOverRetry.set(W * 0.5f - 230f * u, H * 0.66f, W * 0.5f - 10f * u, H * 0.66f + 64f * u);
-        btnOverLobby.set(W * 0.5f + 10f * u, H * 0.66f, W * 0.5f + 230f * u, H * 0.66f + 64f * u);
-    }
-
-    private static boolean hit(RectF r, float x, float y, float extra) {
-        return x >= r.left - extra && x <= r.right + extra && y >= r.top - extra && y <= r.bottom + extra;
-    }
-
-    private static float dist(float x0, float y0, float x1, float y1) {
-        float dx = x1 - x0, dy = y1 - y0;
-        return (float) Math.sqrt(dx * dx + dy * dy);
-    }
-
-    // ================================================================ TOUCH INPUT
-    @Override
-    public boolean onTouchEvent(MotionEvent e) {
-        int W = getWidth(), H = getHeight();
-        if (W <= 0 || H <= 0) return true;
-        computeLayout(W, H);
-        float u = H / 540f;
-        float padTouch = 8f * u;
-
-        int action = e.getActionMasked();
-        int curState = gs.state;
-
-        // ---- LOBBY TOUCH
-        if (curState == GameState.MENU) {
-            switch (action) {
-                case MotionEvent.ACTION_DOWN:
-                case MotionEvent.ACTION_POINTER_DOWN: {
-                    int idx = e.getActionIndex();
-                    float x = e.getX(idx), y = e.getY(idx);
-                    if (gs.showHelp) {
-                        if (hit(btnBack, x, y, padTouch * 1.5f) || !hit(helpPanel, x, y, 0f)) {
-                            gs.showHelp = false;
-                            gs.sound.play(SoundEngine.CLICK);
-                        }
-                        invalidate();
-                        return true;
-                    }
-                    if (hit(btnPlay, x, y, padTouch)) {
-                        pressedId = 1;
-                        gs.sound.play(SoundEngine.CLICK);
-                        gs.tap = true;
-                        invalidate();
-                        return true;
-                    }
-                    if (hit(btnHelp, x, y, padTouch)) {
-                        pressedId = 2;
-                        gs.showHelp = true;
-                        gs.sound.play(SoundEngine.CLICK);
-                        invalidate();
-                        return true;
-                    }
-                    for (int i = 0; i < 3; i++) {
-                        if (hit(mapCards[i], x, y, 4f * u)) {
-                            gs.selectMap(i);
-                            gs.sound.play(SoundEngine.CLICK);
-                            invalidate();
-                            return true;
-                        }
-                        if (hit(wepTabs[i], x, y, 4f * u)) {
-                            synchronized (gs) {
-                                gs.lobbyWeapon = i;
-                            }
-                            gs.sound.play(SoundEngine.CLICK);
-                            invalidate();
-                            return true;
-                        }
-                    }
-                    // Drag center area to spin 3D Operator 360 degrees!
-                    spinId = e.getPointerId(idx);
-                    lastSpinX = x;
-                    break;
-                }
-                case MotionEvent.ACTION_MOVE: {
-                    if (spinId != -1) {
-                        for (int i = 0; i < e.getPointerCount(); i++) {
-                            if (e.getPointerId(i) == spinId) {
-                                float x = e.getX(i);
-                                synchronized (gs) {
-                                    gs.lobbyYaw += (x - lastSpinX) * 0.45f;
-                                }
-                                lastSpinX = x;
-                            }
-                        }
-                    }
-                    break;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_POINTER_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    pressedId = 0;
-                    spinId = -1;
-                    break;
-            }
-            return true;
-        }
-
-        // ---- GAME OVER TOUCH
-        if (curState == GameState.OVER) {
-            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-                int idx = e.getActionIndex();
-                float x = e.getX(idx), y = e.getY(idx);
-                if (gs.time - gs.overTime > 0.85f) {
-                    if (hit(btnOverLobby, x, y, padTouch)) {
-                        gs.sound.play(SoundEngine.CLICK);
-                        gs.returnToLobby();
-                    } else {
-                        gs.sound.play(SoundEngine.CLICK);
-                        gs.tap = true;
-                    }
-                }
-            }
-            return true;
-        }
-
-        // ---- PLAYING TOUCH (Twin-stick + Aim-while-firing + Direct weapon slots + Lobby exit)
-        float vw = W, vh = H;
-        float fireX = vw - vh * 0.21f, fireY = vh * 0.70f, fireR = vh * 0.145f;
-        float swX = vw - vh * 0.20f, swY = vh * 0.38f, swR = vh * 0.082f;
-        float joyR = vh * 0.165f;
-
-        switch (action) {
-            case MotionEvent.ACTION_DOWN:
-            case MotionEvent.ACTION_POINTER_DOWN: {
-                int idx = e.getActionIndex();
-                int id = e.getPointerId(idx);
-                float x = e.getX(idx), y = e.getY(idx);
-
-                if (hit(btnHudLobby, x, y, padTouch)) {
-                    gs.sound.play(SoundEngine.CLICK);
-                    gs.returnToLobby();
-                    return true;
-                }
-                for (int w = 0; w < 3; w++) {
-                    if (hit(hudWepSlots[w], x, y, 4f * u)) {
-                        gs.selectWeaponReq = w;
-                        return true;
-                    }
-                }
-                if (dist(x, y, fireX, fireY) < fireR * 1.25f) {
-                    fireId = id;
-                    lastFireX = x;
-                    lastFireY = y;
-                    gs.fire = true;
-                } else if (dist(x, y, swX, swY) < swR * 1.35f) {
-                    gs.switchTap = true;
-                } else if (x < vw * 0.44f && moveId == -1) {
-                    moveId = id;
-                    joyX0 = x; joyY0 = y;
-                    joyX = x; joyY = y;
-                    gs.moveF = 0f; gs.moveS = 0f;
-                } else if (lookId == -1) {
-                    lookId = id;
-                    lastLookX = x;
-                    lastLookY = y;
-                }
-                break;
-            }
-            case MotionEvent.ACTION_MOVE: {
-                for (int i = 0; i < e.getPointerCount(); i++) {
-                    int id = e.getPointerId(i);
-                    float x = e.getX(i), y = e.getY(i);
-                    if (id == moveId) {
-                        joyX = x; joyY = y;
-                        float dx = x - joyX0, dy = y - joyY0;
-                        float len = (float) Math.sqrt(dx * dx + dy * dy);
-                        if (len < joyR * 0.10f) {
-                            gs.moveF = 0f; gs.moveS = 0f;
-                        } else {
-                            float mag = Math.min(1f, len / joyR);
-                            gs.moveS = dx / len * mag;
-                            gs.moveF = -dy / len * mag;
-                        }
-                    } else if (id == lookId) {
-                        synchronized (gs.inputLock) {
-                            gs.lookYawAccum += (x - lastLookX) / vw;
-                            gs.lookPitchAccum += (y - lastLookY) / vh;
-                        }
-                        lastLookX = x;
-                        lastLookY = y;
-                    } else if (id == fireId) {
-                        // Aim smoothly while holding FIRE!
-                        synchronized (gs.inputLock) {
-                            gs.lookYawAccum += (x - lastFireX) / vw * 0.85f;
-                            gs.lookPitchAccum += (y - lastFireY) / vh * 0.85f;
-                        }
-                        lastFireX = x;
-                        lastFireY = y;
-                    }
-                }
-                break;
-            }
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_POINTER_UP: {
-                int id = e.getPointerId(e.getActionIndex());
-                if (id == moveId) {
-                    moveId = -1;
-                    gs.moveF = 0f; gs.moveS = 0f;
-                }
-                if (id == lookId) lookId = -1;
-                if (id == fireId) {
-                    fireId = -1;
-                    gs.fire = false;
-                }
-                break;
-            }
-            case MotionEvent.ACTION_CANCEL:
-                moveId = -1; lookId = -1; fireId = -1;
-                gs.moveF = 0f; gs.moveS = 0f; gs.fire = false;
-                break;
-        }
-        return true;
-    }
-
-    // ================================================================ DRAW OVERLAY
     @Override
     protected void onDraw(Canvas c) {
         super.onDraw(c);
-        int W = getWidth(), H = getHeight();
-        if (W <= 0 || H <= 0) return;
-        computeLayout(W, H);
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
 
         synchronized (gs) {
-            if (gs.state == GameState.MENU) {
-                drawLobby(c, W, H);
-            } else if (gs.state == GameState.PLAYING) {
-                drawHud(c, W, H);
-                drawTouchUi(c, W, H);
-            } else {
-                drawHud(c, W, H);
-                drawOver(c, W, H);
+            switch (gs.screen) {
+                case GameState.SCREEN_LOBBY:
+                    drawLobby(c, w, h);
+                    break;
+                case GameState.SCREEN_HOWTO:
+                    drawHowTo(c, w, h);
+                    break;
+                case GameState.SCREEN_PLAYING:
+                    drawPlayingHud(c, w, h);
+                    break;
+                case GameState.SCREEN_PAUSED:
+                    drawPlayingHud(c, w, h);
+                    drawPauseModal(c, w, h);
+                    break;
+                case GameState.SCREEN_GAMEOVER:
+                    drawPlayingHud(c, w, h);
+                    drawEndScreen(c, w, h, false);
+                    break;
+                case GameState.SCREEN_VICTORY:
+                    drawPlayingHud(c, w, h);
+                    drawEndScreen(c, w, h, true);
+                    break;
             }
         }
-        postInvalidateOnAnimation();
     }
 
-    private void drawCutCard(Canvas c, RectF r, float cut, int fillCol, int borderCol, float strokeW) {
-        path.reset();
-        path.moveTo(r.left + cut, r.top);
-        path.lineTo(r.right, r.top);
-        path.lineTo(r.right, r.bottom - cut);
-        path.lineTo(r.right - cut, r.bottom);
-        path.lineTo(r.left, r.bottom);
-        path.lineTo(r.left, r.top + cut);
-        path.close();
+    // ================================================================ FREE FIRE 3D LOBBY
+    private void drawLobby(Canvas c, int w, int h) {
+        float u = Math.min(w, h);
 
+        // Subtle top & right cinematic gradient vignette (keeps center-left open for 3D Hero & Jeep!)
+        p.setShader(new LinearGradient(w * 0.48f, 0, w, 0,
+                Color.argb(0, 8, 14, 24), Color.argb(195, 8, 14, 26), Shader.TileMode.CLAMP));
+        p.setStyle(Paint.Style.FILL);
+        c.drawRect(w * 0.48f, 0, w, h, p);
+        p.setShader(null);
+
+        // Top-Left Title Badge + Best Score + Sound Toggle
+        rf.set(w * 0.028f, h * 0.035f, w * 0.46f, h * 0.195f);
+        fillRound(c, rf, u * 0.025f, Color.argb(175, 10, 16, 28), Color.argb(210, 255, 196, 36), u * 0.004f);
+
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setTextSize(u * 0.056f);
+        tp.setColor(Color.rgb(255, 204, 42));
+        c.drawText("GX DEAD ZONE", rf.left + u * 0.03f, rf.top + u * 0.068f, tp);
+        tp.setTextSize(u * 0.026f);
+        tp.setColor(Color.rgb(215, 234, 255));
+        c.drawText("BATTLEGROUNDS 3D  \u2022  OPEN WORLD v4.0", rf.left + u * 0.03f, rf.top + u * 0.112f, tp);
+
+        // Best score & Sound button at top-right
+        rSoundBtn.set(w * 0.84f, h * 0.04f, w * 0.972f, h * 0.115f);
+        fillRound(c, rSoundBtn, u * 0.02f, Color.argb(185, 16, 24, 38),
+                gs.sound.isEnabled() ? Color.rgb(72, 226, 150) : Color.rgb(150, 160, 175), u * 0.003f);
+        drawCenteredText(c, gs.sound.isEnabled() ? "SFX: ON" : "SFX: OFF", rSoundBtn, u * 0.026f, Color.WHITE);
+
+        // Bottom-left Character & Vehicle Showcase Tag
+        rf.set(w * 0.028f, h * 0.82f, w * 0.43f, h * 0.945f);
+        fillRound(c, rf, u * 0.02f, Color.argb(165, 10, 16, 28), Color.argb(140, 80, 190, 255), u * 0.003f);
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setTextSize(u * 0.027f);
+        tp.setColor(Color.rgb(255, 212, 64));
+        c.drawText("BEST SCORE: " + gs.highScore, rf.left + u * 0.028f, rf.top + u * 0.048f, tp);
+        tp.setTextSize(u * 0.023f);
+        tp.setColor(Color.rgb(190, 224, 250));
+        c.drawText("TPP/FPP \u2022 Gloo Shield \u2022 4x4 Jeep & Pickup \u2022 2-Story Houses", rf.left + u * 0.028f, rf.top + u * 0.090f, tp);
+
+        // Right-Side Mode Selection Cards (CLASSIC BR / CLASH TDM / SURVIVAL)
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setTextSize(u * 0.028f);
+        tp.setColor(Color.rgb(255, 214, 78));
+        c.drawText("SELECT BATTLE MODE", w * 0.54f, h * 0.175f, tp);
+
+        float cardTop = h * 0.20f;
+        float cardH = h * 0.155f;
+        float gap = h * 0.022f;
+        for (int i = 0; i < 3; i++) {
+            float y0 = cardTop + i * (cardH + gap);
+            rModeCards[i].set(w * 0.54f, y0, w * 0.972f, y0 + cardH);
+            boolean sel = (gs.gameMode == i);
+            int bg = sel ? Color.argb(225, 38, 30, 12) : Color.argb(175, 14, 22, 36);
+            int brd = sel ? Color.rgb(255, 198, 32) : Color.argb(135, 100, 135, 175);
+            fillRound(c, rModeCards[i], u * 0.022f, bg, brd, sel ? u * 0.0055f : u * 0.003f);
+
+            tp.setTextAlign(Paint.Align.LEFT);
+            tp.setTextSize(u * 0.036f);
+            tp.setColor(sel ? Color.rgb(255, 208, 46) : Color.WHITE);
+            c.drawText((sel ? "\u25B6  " : "") + Level.MODE_NAMES[i],
+                    rModeCards[i].left + u * 0.028f, rModeCards[i].top + cardH * 0.44f, tp);
+
+            tp.setTextSize(u * 0.021f);
+            tp.setColor(sel ? Color.rgb(245, 235, 205) : Color.rgb(175, 196, 220));
+            c.drawText(Level.MODE_SUBS[i],
+                    rModeCards[i].left + u * 0.028f, rModeCards[i].top + cardH * 0.78f, tp);
+        }
+
+        // HOW TO PLAY + Iconic Free Fire Golden START Button!
+        rHowTo.set(w * 0.54f, h * 0.76f, w * 0.715f, h * 0.935f);
+        fillRound(c, rHowTo, u * 0.024f, Color.argb(195, 18, 30, 48), Color.rgb(92, 188, 255), u * 0.0035f);
+        drawCenteredText(c, "CONTROLS", rHowTo, u * 0.029f, Color.rgb(205, 236, 255));
+
+        rStartMatch.set(w * 0.732f, h * 0.76f, w * 0.972f, h * 0.935f);
+        p.setShader(new LinearGradient(rStartMatch.left, rStartMatch.top, rStartMatch.left, rStartMatch.bottom,
+                Color.rgb(255, 214, 48), Color.rgb(242, 142, 14), Shader.TileMode.CLAMP));
+        p.setStyle(Paint.Style.FILL);
+        c.drawRoundRect(rStartMatch, u * 0.026f, u * 0.026f, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(u * 0.005f);
+        p.setColor(Color.rgb(255, 244, 175));
+        c.drawRoundRect(rStartMatch, u * 0.026f, u * 0.026f, p);
+        drawCenteredText(c, "START", rStartMatch, u * 0.048f, Color.rgb(22, 16, 8));
+    }
+
+    private void drawHowTo(Canvas c, int w, int h) {
+        c.drawColor(Color.argb(195, 8, 12, 22));
+        float u = Math.min(w, h);
+        rf.set(w * 0.09f, h * 0.08f, w * 0.91f, h * 0.92f);
+        fillRound(c, rf, u * 0.03f, Color.argb(238, 14, 22, 36), Color.rgb(255, 198, 38), u * 0.0045f);
+
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTextSize(u * 0.050f);
+        tp.setColor(Color.rgb(255, 206, 48));
+        c.drawText("PRO FREE FIRE CONTROLS & FEATURES", w * 0.5f, h * 0.18f, tp);
+
+        String[] lines = {
+            "\u2022 MOVE & SPRINT: Bottom-left Joystick + [RUN >>] Auto-Sprint lock button.",
+            "\u2022 AIM & DRAG-HEADSHOT: Drag right screen OR drag upward while holding Right [FIRE]!",
+            "\u2022 STANCE & VIEW: [TPP / FPP] switches 3rd-Person <-> 1st-Person! [JUMP] & [CROUCH] anytime.",
+            "\u2022 SCOPE & WEAPONS: Tap [SCOPE] for 2x Red-Dot / 4x AWM Sniper! Tap top-right box to swap/reload.",
+            "\u2022 GLOO WALL SHIELD: Tap [GLOO] to deploy a 3D crystal cover wall (blocks bullets & climbable!).",
+            "\u2022 VEHICLES & HOUSES: Climb stairs to 2nd floors & roofs, or tap [DRIVE] near Jeeps & Pickups!"
+        };
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setTextSize(u * 0.027f);
+        tp.setColor(Color.rgb(224, 236, 250));
+        for (int i = 0; i < lines.length; i++) {
+            c.drawText(lines[i], w * 0.14f, h * (0.28f + i * 0.082f), tp);
+        }
+
+        rBackLobby.set(w * 0.36f, h * 0.78f, w * 0.64f, h * 0.885f);
+        fillRound(c, rBackLobby, u * 0.024f, Color.rgb(245, 176, 28), Color.rgb(255, 236, 155), u * 0.004f);
+        drawCenteredText(c, "BACK TO LOBBY", rBackLobby, u * 0.032f, Color.rgb(20, 16, 8));
+    }
+
+    // ================================================================ IN-GAME PRO FREE FIRE HUD
+    private void drawPlayingHud(Canvas c, int w, int h) {
+        float u = Math.min(w, h);
+
+        // 1. 4x AWM Sniper Full-Screen Scope Reticle Overlay!
+        boolean sniperScope = (gs.currentWeapon == GameState.W_AWM && gs.scopeBlend > 0.55f);
+        if (sniperScope) {
+            drawSniperScopeOverlay(c, w, h, u);
+        }
+
+        // 2. Hurt / Safe-Zone / Pickup Screen Edge Flashes
+        if (gs.hurtFlashTimer > 0f || gs.outsideZone) {
+            int a = gs.hurtFlashTimer > 0f ? (int) (Math.min(1f, gs.hurtFlashTimer / 0.28f) * 105f) : 45;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(u * 0.07f);
+            p.setColor(gs.outsideZone && gs.hurtFlashTimer <= 0f
+                    ? Color.argb(65, 45, 150, 255) : Color.argb(a, 245, 28, 32));
+            c.drawRect(0, 0, w, h, p);
+        }
+        if (gs.pickupFlashTimer > 0f) {
+            int a = (int) ((gs.pickupFlashTimer / 0.35f) * 55f);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.argb(a, 80, 245, 175));
+            c.drawRect(0, 0, w, h, p);
+        }
+
+        // 3. Center Crosshair + Hitmarker (turns RED on Headshot just like Free Fire!)
+        if (!sniperScope && gs.drivingVehicle == null) {
+            drawCrosshair(c, w * 0.5f, h * 0.46f, u);
+        }
+
+        // 4. Top-Left Open-World Minimap Radar (with Safe Zone ring, Houses, Vehicles & Enemies!)
+        drawMinimap(c, w, h, u);
+
+        // 5. Top-Center Match Scoreboard (ALIVE / KILLS / CLASH SCORE)
+        drawTopMatchBar(c, w, h, u);
+
+        // 6. Top-Right Free Fire Weapon Card + Quick Weapon Slots + Reload + TPP/FPP + Pause!
+        drawTopRightWeaponCluster(c, w, h, u);
+
+        // 7. Bottom-Center HP + Vest Lv + Helmet Lv Bar!
+        drawBottomHealthAndArmor(c, w, h, u);
+
+        // 8. Touch Action Controls (Joystick, Sprint, Left+Right Fire, Scope, Jump, Crouch, Gloo, Medkit, Drive)
+        drawTouchControls(c, w, h, u);
+
+        // 9. Kill-Feed & Announcement Banners
+        if (gs.killFeedTimer > 0f && gs.killFeedText.length() > 0) {
+            float a = Math.min(1f, gs.killFeedTimer * 1.6f);
+            tp.setTextAlign(Paint.Align.CENTER);
+            tp.setTextSize(u * 0.032f);
+            tp.setColor(Color.argb((int) (250 * a), 255, 212, 52));
+            c.drawText(gs.killFeedText, w * 0.5f, h * 0.24f, tp);
+        }
+        if (gs.bannerTimer > 0f && gs.bannerText.length() > 0) {
+            float a = Math.min(1f, gs.bannerTimer * 1.5f);
+            tp.setTextAlign(Paint.Align.CENTER);
+            tp.setTextSize(u * 0.036f);
+            tp.setColor(Color.argb((int) (245 * a), 255, 255, 255));
+            c.drawText(gs.bannerText, w * 0.5f, h * 0.185f, tp);
+        }
+    }
+
+    private void drawSniperScopeOverlay(Canvas c, int w, int h, float u) {
+        float cx = w * 0.5f, cy = h * 0.48f;
+        float rad = u * 0.41f;
+
+        // Dark scope vignette outside circular lens
+        p.setStyle(Paint.Style.STROKE);
+        float stroke = Math.max(w, h);
+        p.setStrokeWidth(stroke);
+        p.setColor(Color.argb(232, 6, 8, 12));
+        c.drawCircle(cx, cy, rad + stroke * 0.5f, p);
+
+        // Crisp 4x lens rim + mil-dot sniper crosshairs!
+        p.setStrokeWidth(u * 0.006f);
+        p.setColor(Color.rgb(35, 42, 52));
+        c.drawCircle(cx, cy, rad, p);
+
+        p.setStrokeWidth(u * 0.0025f);
+        p.setColor(Color.argb(220, 20, 24, 28));
+        c.drawLine(cx - rad, cy, cx + rad, cy, p);
+        c.drawLine(cx, cy - rad, cx, cy + rad, p);
+        for (int m = -3; m <= 3; m++) {
+            if (m == 0) continue;
+            float off = m * rad * 0.18f;
+            c.drawLine(cx + off, cy - u * 0.012f, cx + off, cy + u * 0.012f, p);
+            c.drawLine(cx - u * 0.012f, cy + off, cx + u * 0.012f, cy + off, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.rgb(255, 48, 48));
+        c.drawCircle(cx, cy, u * 0.006f, p);
+    }
+
+    private void drawCrosshair(Canvas c, float cx, float cy, float u) {
+        float spread = u * (gs.scoped ? 0.011f : 0.022f) + gs.weaponRecoil * u * 0.020f;
+        float len = u * 0.017f;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(u * 0.0038f);
+        // Free Fire signature: crosshair turns bright crimson when aimed near enemy / on hit!
+        p.setColor(gs.hitMarkerTimer > 0f ? Color.rgb(255, 58, 52) : Color.argb(235, 255, 255, 255));
+
+        c.drawLine(cx - spread - len, cy, cx - spread, cy, p);
+        c.drawLine(cx + spread, cy, cx + spread + len, cy, p);
+        c.drawLine(cx, cy - spread - len, cx, cy - spread, p);
+        c.drawLine(cx, cy + spread, cx, cy + spread + len, p);
+        p.setStyle(Paint.Style.FILL);
+        c.drawCircle(cx, cy, u * 0.0035f, p);
+
+        if (gs.hitMarkerTimer > 0f) {
+            float d0 = u * 0.012f, d1 = u * 0.030f;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(u * 0.0045f);
+            p.setColor(gs.lastHitHeadshot ? Color.rgb(255, 44, 44) : Color.rgb(255, 214, 58));
+            c.drawLine(cx - d1, cy - d1, cx - d0, cy - d0, p);
+            c.drawLine(cx + d0, cy - d0, cx + d1, cy - d1, p);
+            c.drawLine(cx - d1, cy + d1, cx - d0, cy + d0, p);
+            c.drawLine(cx + d0, cy + d0, cx + d1, cy + d1, p);
+        }
+    }
+
+    private void drawMinimap(Canvas c, int w, int h, float u) {
+        float mapS = u * 0.235f;
+        float mx0 = w * 0.018f, my0 = h * 0.028f;
+        rf.set(mx0, my0, mx0 + mapS, my0 + mapS);
+        fillRound(c, rf, u * 0.018f, Color.argb(175, 14, 24, 20), Color.argb(190, 210, 225, 240), u * 0.003f);
+
+        float scale = (mapS - 8f) / gs.map.worldSize;
+        float ox = mx0 + 4f, oy = my0 + 4f;
+
+        // Roads on radar
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.argb(140, 95, 102, 112));
+        for (int i = 0; i < gs.map.roads.size(); i++) {
+            Level.RoadRect rr = gs.map.roads.get(i);
+            c.drawRect(ox + rr.x0 * scale, oy + rr.z0 * scale, ox + rr.x1 * scale, oy + rr.z1 * scale, p);
+        }
+        // Houses / Slabs on radar
+        p.setColor(Color.argb(185, 205, 182, 140));
+        for (int i = 0; i < gs.map.slabs.size(); i++) {
+            Level.FloorSlab sl = gs.map.slabs.get(i);
+            c.drawRect(ox + sl.x0 * scale, oy + sl.z0 * scale, ox + sl.x1 * scale, oy + sl.z1 * scale, p);
+        }
+
+        // Safe Zone Circle in Classic BR!
+        if (gs.gameMode == Level.MODE_CLASSIC_BR) {
+            c.save();
+            c.clipRect(rf);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(u * 0.0035f);
+            p.setColor(Color.rgb(65, 185, 255));
+            c.drawCircle(ox + gs.zoneCenterX * scale, oy + gs.zoneCenterZ * scale, gs.zoneRadius * scale, p);
+            c.restore();
+        }
+
+        // Vehicles (cyan-gold squares)
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.rgb(64, 220, 255));
+        for (int i = 0; i < gs.vehicles.size(); i++) {
+            GameState.Vehicle v = gs.vehicles.get(i);
+            c.drawCircle(ox + v.x * scale, oy + v.z * scale, u * 0.006f, p);
+        }
+        // Enemies (red dots)
+        p.setColor(Color.rgb(255, 68, 68));
+        for (int i = 0; i < gs.enemies.size(); i++) {
+            GameState.Enemy e = gs.enemies.get(i);
+            if (!e.alive) continue;
+            c.drawCircle(ox + e.x * scale, oy + e.z * scale, u * 0.0055f, p);
+        }
+        // Player arrow + facing ray!
+        float px = ox + gs.posX * scale, pz = oy + gs.posZ * scale;
+        p.setColor(Color.rgb(255, 214, 46));
+        c.drawCircle(px, pz, u * 0.007f, p);
+        p.setStrokeWidth(u * 0.0035f);
+        c.drawLine(px, pz, px + (float) Math.sin(gs.yaw) * u * 0.022f,
+                   pz + (float) Math.cos(gs.yaw) * u * 0.022f, p);
+    }
+
+    private void drawTopMatchBar(Canvas c, int w, int h, float u) {
+        rf.set(w * 0.34f, h * 0.025f, w * 0.64f, h * 0.105f);
+        fillRound(c, rf, u * 0.018f, Color.argb(170, 10, 16, 26), Color.argb(145, 255, 200, 48), u * 0.0028f);
+
+        String txt;
+        if (gs.gameMode == Level.MODE_CLASSIC_BR) {
+            txt = "ALIVE  " + gs.brAlive + "    \u2022    KILLS  " + gs.kills;
+        } else if (gs.gameMode == Level.MODE_CLASH_TDM) {
+            txt = "YOU  " + gs.kills + "   :   " + gs.tdmEnemyScore + "  SQUAD";
+        } else {
+            txt = "WAVE  " + gs.wave + "    \u2022    KILLS  " + gs.kills;
+        }
+        drawCenteredText(c, txt, rf, u * 0.028f, Color.WHITE);
+    }
+
+    private void drawTopRightWeaponCluster(Canvas c, int w, int h, float u) {
+        // Pause [II] & Camera [TPP/FPP] buttons
+        rPause.set(w * 0.932f, h * 0.026f, w * 0.984f, h * 0.106f);
+        fillRound(c, rPause, u * 0.016f, Color.argb(175, 14, 20, 32), Color.argb(150, 190, 210, 235), u * 0.0025f);
+        drawCenteredText(c, "II", rPause, u * 0.028f, Color.WHITE);
+
+        rCamMode.set(w * 0.655f, h * 0.026f, w * 0.742f, h * 0.106f);
+        fillRound(c, rCamMode, u * 0.016f,
+                gs.thirdPerson ? Color.argb(195, 26, 52, 84) : Color.argb(180, 20, 28, 42),
+                Color.rgb(98, 202, 255), u * 0.003f);
+        drawCenteredText(c, gs.thirdPerson ? "TPP" : "FPP", rCamMode, u * 0.026f, Color.rgb(215, 242, 255));
+
+        // Signature Free Fire Top-Right Weapon Card + [R] Reload!
+        rWeaponCard.set(w * 0.752f, h * 0.026f, w * 0.922f, h * 0.135f);
+        fillRound(c, rWeaponCard, u * 0.018f, Color.argb(185, 14, 20, 32), Color.rgb(255, 198, 38), u * 0.0035f);
+
+        int cw = gs.currentWeapon;
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setTextSize(u * 0.024f);
+        tp.setColor(Color.rgb(255, 208, 48));
+        c.drawText(GameState.WEAPON_NAMES[cw], rWeaponCard.left + u * 0.018f, rWeaponCard.top + u * 0.038f, tp);
+
+        String ammoStr = gs.reloading ? "RELOADING..."
+                : (cw == GameState.W_USP ? (gs.magAmmo[cw] + " / \u221E") : (gs.magAmmo[cw] + " / " + gs.reserveAmmo[cw]));
+        tp.setTextSize(u * 0.030f);
+        tp.setColor(gs.magAmmo[cw] == 0 ? Color.rgb(255, 90, 82) : Color.WHITE);
+        c.drawText(ammoStr, rWeaponCard.left + u * 0.018f, rWeaponCard.bottom - u * 0.020f, tp);
+
+        // Quick Reload [R] pill right next to weapon card
+        rReloadBtn.set(w * 0.875f, h * 0.072f, w * 0.918f, h * 0.130f);
+        fillRound(c, rReloadBtn, u * 0.012f, Color.argb(210, 42, 56, 78), Color.rgb(255, 208, 64), u * 0.0025f);
+        drawCenteredText(c, "R", rReloadBtn, u * 0.024f, Color.rgb(255, 224, 96));
+
+        // 5 Quick Weapon Slot Pills right under weapon card!
+        float sw = (w * 0.232f) / 5f;
+        for (int i = 0; i < 5; i++) {
+            float sx0 = w * 0.752f + i * sw;
+            rSlotPills[i].set(sx0, h * 0.145f, sx0 + sw - u * 0.006f, h * 0.205f);
+            boolean own = gs.owned[i];
+            boolean cur = (cw == i);
+            int bg = cur ? Color.argb(220, 245, 178, 24) : (own ? Color.argb(165, 20, 30, 46) : Color.argb(85, 12, 16, 24));
+            int br = cur ? Color.WHITE : Color.argb(own ? 150 : 55, 160, 185, 215);
+            fillRound(c, rSlotPills[i], u * 0.010f, bg, br, u * 0.002f);
+            String shortLbl = (i == 0 ? "G18" : (i == 1 ? "SG" : (i == 2 ? "MP40" : (i == 3 ? "SCAR" : "AWM"))));
+            drawCenteredText(c, shortLbl, rSlotPills[i], u * 0.019f,
+                    cur ? Color.rgb(20, 16, 8) : (own ? Color.WHITE : Color.argb(95, 170, 180, 195)));
+        }
+    }
+
+    private void drawBottomHealthAndArmor(Canvas c, int w, int h, float u) {
+        // Free Fire Bottom-Center HP Bar + Vest & Helmet Badges!
+        float bw = w * 0.28f, bh = h * 0.052f;
+        float bx = (w - bw) * 0.5f, by = h * 0.915f;
+        rf.set(bx, by, bx + bw, by + bh);
+        fillRound(c, rf, u * 0.015f, Color.argb(185, 10, 16, 26), Color.argb(175, 220, 232, 248), u * 0.0028f);
+
+        float frac = Math.max(0f, Math.min(1f, gs.hp / (float) gs.maxHp));
+        RectF fill = new RectF(bx + 3f, by + 3f, bx + 3f + (bw - 6f) * frac, by + bh - 3f);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(gs.hp > 40 ? Color.rgb(245, 248, 252) : Color.rgb(255, 68, 64));
+        c.drawRoundRect(fill, u * 0.012f, u * 0.012f, p);
+
+        drawCenteredText(c, "HP  " + gs.hp + " / " + gs.maxHp, rf, u * 0.024f,
+                frac > 0.45f ? Color.rgb(18, 24, 34) : Color.rgb(255, 225, 95));
+
+        // Armor badges above HP bar
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTextSize(u * 0.021f);
+        tp.setColor(Color.rgb(145, 224, 255));
+        String armTxt = "VEST Lv." + gs.vestLevel + "   \u2022   HELM Lv." + gs.helmetLevel;
+        if (gs.drivingVehicle != null) {
+            int kmh = Math.round(Math.abs(gs.drivingVehicle.speed) * 3.6f);
+            armTxt = "SPEED: " + kmh + " KM/H   \u2022   VEHICLE HP " + Math.round(gs.drivingVehicle.hp);
+        }
+        c.drawText(armTxt, w * 0.5f, by - u * 0.014f, tp);
+    }
+
+    private void drawTouchControls(Canvas c, int w, int h, float u) {
+        // ---- Left Movement Joystick ----
+        float defJx = w * 0.145f, defJy = h * 0.745f;
+        joyRadius = u * 0.125f;
+        float cx = (movePtr != -1) ? joyCenterX : defJx;
+        float cy = (movePtr != -1) ? joyCenterY : defJy;
+        float kx = (movePtr != -1) ? joyKnobX : defJx;
+        float ky = (movePtr != -1) ? joyKnobY : defJy;
+
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.argb(72, 16, 24, 38));
+        c.drawCircle(cx, cy, joyRadius, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(u * 0.004f);
+        p.setColor(Color.argb(155, 225, 238, 255));
+        c.drawCircle(cx, cy, joyRadius, p);
+
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.argb(215, 255, 204, 46));
+        c.drawCircle(kx, ky, joyRadius * 0.40f, p);
+
+        // Contextual [DRIVE / EXIT] Button (glows green when near/inside Jeep or Pickup!)
+        if (gs.drivingVehicle != null || gs.nearbyVehicle != null) {
+            rDriveBtn.set(w * 0.42f, h * 0.74f, w * 0.58f, h * 0.855f);
+            boolean driving = (gs.drivingVehicle != null);
+            fillRound(c, rDriveBtn, u * 0.022f,
+                    driving ? Color.argb(220, 195, 48, 38) : Color.argb(225, 24, 168, 92),
+                    Color.WHITE, u * 0.004f);
+            drawCenteredText(c, driving ? "EXIT VEHICLE" : "DRIVE 4x4", rDriveBtn, u * 0.028f, Color.WHITE);
+        } else {
+            rDriveBtn.set(0, 0, 0, 0);
+        }
+
+        if (gs.drivingVehicle != null) return; // Clean driving view while behind the wheel!
+
+        // ---- [RUN >>] Auto-Sprint Lock above Joystick ----
+        drawRoundBtn(c, rSprintBtn, w * 0.078f, h * 0.495f, u * 0.052f,
+                gs.sprintLocked ? Color.argb(225, 248, 174, 24) : Color.argb(155, 18, 28, 44),
+                Color.rgb(255, 212, 68), "RUN", u * 0.022f);
+
+        // ---- Upper-Left Claw [FIRE] Button ----
+        drawRoundBtn(c, rLeftFire, w * 0.205f, h * 0.435f, u * 0.056f,
+                leftFirePtr != -1 ? Color.argb(230, 255, 92, 36) : Color.argb(150, 195, 48, 36),
+                Color.rgb(255, 196, 120), "FIRE", u * 0.022f);
+
+        // ---- [MEDKIT +HP] & Signature Cyan [GLOO SHIELD] Buttons (Left-Center) ----
+        drawRoundBtn(c, rMedkitBtn, w * 0.305f, h * 0.865f, u * 0.052f,
+                Color.argb(180, 18, 92, 54), Color.rgb(92, 242, 155),
+                "+HP x" + gs.medkitCount, u * 0.020f);
+
+        drawRoundBtn(c, rGlooBtn, w * 0.295f, h * 0.685f, u * 0.068f,
+                Color.argb(205, 16, 118, 168), Color.rgb(110, 244, 255),
+                "GLOO x" + gs.glooCount, u * 0.022f);
+
+        // ---- Right-Side Pro Free Fire Combat Arc: Main [FIRE] + [SCOPE] + [JUMP] + [CROUCH]! ----
+        drawRoundBtn(c, rRightFire, w * 0.835f, h * 0.725f, u * 0.095f,
+                rightFirePtr != -1 ? Color.argb(235, 255, 108, 28) : Color.argb(195, 224, 58, 34),
+                Color.rgb(255, 214, 92), "FIRE", u * 0.032f);
+
+        drawRoundBtn(c, rScopeBtn, w * 0.915f, h * 0.455f, u * 0.058f,
+                gs.scoped ? Color.argb(230, 248, 178, 24) : Color.argb(165, 20, 30, 48),
+                Color.rgb(135, 215, 255), "SCOPE", u * 0.021f);
+
+        drawRoundBtn(c, rJumpBtn, w * 0.930f, h * 0.640f, u * 0.056f,
+                !gs.onGround ? Color.argb(225, 72, 185, 255) : Color.argb(165, 20, 30, 48),
+                Color.rgb(215, 235, 255), "JUMP", u * 0.021f);
+
+        drawRoundBtn(c, rCrouchBtn, w * 0.715f, h * 0.875f, u * 0.054f,
+                gs.crouching ? Color.argb(225, 245, 176, 28) : Color.argb(165, 20, 30, 48),
+                Color.rgb(215, 235, 255), "CROUCH", u * 0.019f);
+    }
+
+    private void drawRoundBtn(Canvas c, RectF outRect, float cx, float cy, float rad,
+                              int fillCol, int strokeCol, String label, float textSize) {
+        outRect.set(cx - rad, cy - rad, cx + rad, cy + rad);
         p.setStyle(Paint.Style.FILL);
         p.setColor(fillCol);
-        c.drawPath(path, p);
-
-        if (strokeW > 0f) {
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(strokeW);
-            p.setColor(borderCol);
-            c.drawPath(path, p);
-            p.setStyle(Paint.Style.FILL);
-        }
+        c.drawCircle(cx, cy, rad, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(rad * 0.065f);
+        p.setColor(strokeCol);
+        c.drawCircle(cx, cy, rad, p);
+        drawCenteredText(c, label, outRect, textSize, Color.WHITE);
     }
 
-    private void text(Canvas c, String s, float x, float y, float size, int color, Paint.Align align) {
-        tp.setShader(null);
+    // ================================================================ PAUSE & BOOYAH / END MODALS
+    private void drawPauseModal(Canvas c, int w, int h) {
+        c.drawColor(Color.argb(175, 6, 10, 18));
+        float u = Math.min(w, h);
+        rf.set(w * 0.27f, h * 0.16f, w * 0.73f, h * 0.84f);
+        fillRound(c, rf, u * 0.03f, Color.argb(240, 14, 22, 36), Color.rgb(255, 198, 42), u * 0.004f);
+
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTextSize(u * 0.052f);
+        tp.setColor(Color.rgb(255, 208, 48));
+        c.drawText("PAUSED", w * 0.5f, h * 0.28f, tp);
+
+        rResume.set(w * 0.34f, h * 0.36f, w * 0.66f, h * 0.475f);
+        fillRound(c, rResume, u * 0.022f, Color.rgb(245, 178, 24), Color.WHITE, u * 0.0035f);
+        drawCenteredText(c, "RESUME", rResume, u * 0.034f, Color.rgb(20, 16, 8));
+
+        rRestart.set(w * 0.34f, h * 0.515f, w * 0.66f, h * 0.63f);
+        fillRound(c, rRestart, u * 0.022f, Color.rgb(28, 92, 168), Color.rgb(125, 204, 255), u * 0.003f);
+        drawCenteredText(c, "RESTART MATCH", rRestart, u * 0.030f, Color.WHITE);
+
+        rQuitLobby.set(w * 0.34f, h * 0.67f, w * 0.66f, h * 0.785f);
+        fillRound(c, rQuitLobby, u * 0.022f, Color.rgb(42, 50, 66), Color.rgb(165, 180, 205), u * 0.003f);
+        drawCenteredText(c, "EXIT TO LOBBY", rQuitLobby, u * 0.030f, Color.WHITE);
+    }
+
+    private void drawEndScreen(Canvas c, int w, int h, boolean booyah) {
+        c.drawColor(booyah ? Color.argb(175, 18, 14, 4) : Color.argb(185, 16, 6, 10));
+        float u = Math.min(w, h);
+        rf.set(w * 0.22f, h * 0.13f, w * 0.78f, h * 0.87f);
+        fillRound(c, rf, u * 0.032f, Color.argb(242, 14, 20, 32),
+                booyah ? Color.rgb(255, 204, 36) : Color.rgb(245, 68, 68), u * 0.005f);
+
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTextSize(u * 0.075f);
+        tp.setColor(booyah ? Color.rgb(255, 208, 38) : Color.rgb(255, 78, 78));
+        c.drawText(booyah ? "BOOYAH!" : "ELIMINATED", w * 0.5f, h * 0.285f, tp);
+
+        tp.setTextSize(u * 0.030f);
+        tp.setColor(Color.rgb(220, 234, 252));
+        c.drawText("KILLS: " + gs.kills + "    \u2022    HEADSHOTS: " + gs.headshots
+                + "    \u2022    SCORE: " + gs.score, w * 0.5f, h * 0.41f, tp);
+
+        tp.setTextSize(u * 0.026f);
+        tp.setColor(Color.rgb(255, 214, 72));
+        c.drawText("BEST RECORD: " + gs.highScore, w * 0.5f, h * 0.49f, tp);
+
+        rRestart.set(w * 0.28f, h * 0.62f, w * 0.485f, h * 0.775f);
+        fillRound(c, rRestart, u * 0.024f, Color.rgb(248, 178, 24), Color.WHITE, u * 0.004f);
+        drawCenteredText(c, "PLAY AGAIN", rRestart, u * 0.032f, Color.rgb(20, 16, 8));
+
+        rQuitLobby.set(w * 0.515f, h * 0.62f, w * 0.72f, h * 0.775f);
+        fillRound(c, rQuitLobby, u * 0.024f, Color.rgb(34, 46, 66), Color.rgb(155, 188, 225), u * 0.0035f);
+        drawCenteredText(c, "MAIN LOBBY", rQuitLobby, u * 0.032f, Color.WHITE);
+    }
+
+    private void fillRound(Canvas c, RectF r, float rad, int fillCol, int strokeCol, float strokeW) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(fillCol);
+        c.drawRoundRect(r, rad, rad, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(strokeW);
+        p.setColor(strokeCol);
+        c.drawRoundRect(r, rad, rad, p);
+    }
+
+    private void drawCenteredText(Canvas c, String text, RectF r, float size, int color) {
+        tp.setTextAlign(Paint.Align.CENTER);
         tp.setTextSize(size);
         tp.setColor(color);
-        tp.setTextAlign(align);
-        tp.setShadowLayer(size * 0.10f, 0f, size * 0.06f, 0xDD000000);
-        c.drawText(s, x, y, tp);
-        tp.clearShadowLayer();
+        Paint.FontMetrics fm = tp.getFontMetrics();
+        float cy = r.centerY() - (fm.ascent + fm.descent) * 0.5f;
+        c.drawText(text, r.centerX(), cy, tp);
     }
 
-    // ---------------------------------------------------------------- MODERN 3D LOBBY UI
-    private void drawLobby(Canvas c, int W, int H) {
-        float u = H / 540f;
-        float pad = 20f * u;
+    // ================================================================ MULTI-TOUCH INPUT HANDLER
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        int idx = ev.getActionIndex();
+        int pid = ev.getPointerId(idx);
+        float x = ev.getX(idx), y = ev.getY(idx);
 
-        // Cinematic side/bottom soft gradients (keeps center 3D Operator crystal clear!)
-        p.setShader(new LinearGradient(0, 0, W * 0.42f, 0, 0xCC060A12, 0x00060A12, Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, W * 0.44f, H, p);
-        p.setShader(new LinearGradient(W, 0, W * 0.58f, 0, 0xCC060A12, 0x00060A12, Shader.TileMode.CLAMP));
-        c.drawRect(W * 0.56f, 0, W, H, p);
-        p.setShader(new LinearGradient(0, H, 0, H * 0.76f, 0xAA04070D, 0x0004070D, Shader.TileMode.CLAMP));
-        c.drawRect(0, H * 0.75f, W, H, p);
-        p.setShader(null);
-
-        // ---- TOP-LEFT TITLE & CAREER BADGE
-        p.setColor(0xFF00E5FF);
-        c.drawRect(pad, pad + 4f * u, pad + 5f * u, pad + 56f * u, p);
-        text(c, "GX DEAD ZONE", pad + 15f * u, pad + 36f * u, 36f * u, 0xFFFFFFFF, Paint.Align.LEFT);
-        text(c, "TACTICAL OPS  \u2022  TRUE 3D ENGINE", pad + 16f * u, pad + 56f * u, 13.5f * u, 0xFF40C4FF, Paint.Align.LEFT);
-
-        rect.set(pad, pad + 70f * u, mapCards[0].right, pad + 116f * u);
-        drawCutCard(c, rect, 9f * u, 0xAA0D1522, 0x5540C4FF, 1.5f * u);
-        text(c, "BEST SCORE", rect.left + 12f * u, rect.top + 18f * u, 11f * u, 0xFF90A4AE, Paint.Align.LEFT);
-        text(c, String.valueOf(gs.best), rect.left + 12f * u, rect.top + 38f * u, 20f * u, 0xFFFFD54F, Paint.Align.LEFT);
-        text(c, "MAX WAVE", rect.centerX() + 10f * u, rect.top + 18f * u, 11f * u, 0xFF90A4AE, Paint.Align.LEFT);
-        text(c, "W-" + gs.bestWave, rect.centerX() + 10f * u, rect.top + 38f * u, 20f * u, 0xFF69F0AE, Paint.Align.LEFT);
-
-        // ---- LEFT PANEL: 3 TACTICAL LOCATION CARDS
-        text(c, "DEPLOYMENT ZONE", pad, 168f * u, 13f * u, 0xFFB0BEC5, Paint.Align.LEFT);
-        String[] zoneDesc = {"Dusk Courtyard & Bunkers", "Clean Tech Labs & Airlocks", "Smelter Core & Warehouses"};
-        int[] zoneAccent = {0xFF40C4FF, 0xFF00E5FF, 0xFFFF9100};
-        for (int i = 0; i < 3; i++) {
-            boolean sel = (gs.mapIndex == i);
-            RectF mc = mapCards[i];
-            drawCutCard(c, mc, 10f * u,
-                    sel ? 0xD813263A : 0x990B121C,
-                    sel ? zoneAccent[i] : 0x4478909C,
-                    sel ? 2.4f * u : 1.2f * u);
-            if (sel) {
-                p.setColor(zoneAccent[i]);
-                c.drawRect(mc.left, mc.top + 10f * u, mc.left + 4.5f * u, mc.bottom, p);
+        synchronized (gs) {
+            if (gs.screen == GameState.SCREEN_LOBBY) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    for (int i = 0; i < 3; i++) {
+                        if (rModeCards[i].contains(x, y)) {
+                            gs.selectMode(i);
+                            gs.sound.playPickup();
+                            invalidate();
+                            return true;
+                        }
+                    }
+                    if (rStartMatch.contains(x, y)) {
+                        resetPointers();
+                        gs.startNewGame();
+                        invalidate();
+                        return true;
+                    }
+                    if (rHowTo.contains(x, y)) {
+                        gs.screen = GameState.SCREEN_HOWTO;
+                        invalidate();
+                        return true;
+                    }
+                    if (rSoundBtn.contains(x, y)) {
+                        gs.sound.setEnabled(!gs.sound.isEnabled());
+                        invalidate();
+                        return true;
+                    }
+                }
+                return true;
             }
-            text(c, "0" + (i + 1) + "  " + Level.NAMES[i], mc.left + 13f * u, mc.top + 28f * u,
-                    16.5f * u, sel ? 0xFFFFFFFF : 0xFFCFD8DC, Paint.Align.LEFT);
-            text(c, zoneDesc[i], mc.left + 13f * u, mc.top + 49f * u,
-                    12.5f * u, sel ? zoneAccent[i] : 0xFF78909C, Paint.Align.LEFT);
-        }
 
-        // ---- CENTER TURNTABLE HINT
-        text(c, "\u25C4  DRAG OPERATOR TO INSPECT 360\u00B0  \u25BA", W * 0.50f, H - 22f * u,
-                13.5f * u, 0xAA90A4AE, Paint.Align.CENTER);
+            if (gs.screen == GameState.SCREEN_HOWTO) {
+                if (action == MotionEvent.ACTION_DOWN && rBackLobby.contains(x, y)) {
+                    gs.screen = GameState.SCREEN_LOBBY;
+                    invalidate();
+                }
+                return true;
+            }
 
-        // ---- RIGHT PANEL: 3D ARMORY INSPECTOR + HOW TO PLAY + DEPLOY
-        float rx0 = btnPlay.left, rx1 = btnPlay.right;
-        text(c, "3D ARMORY PREVIEW", rx0, 112f * u, 13f * u, 0xFFB0BEC5, Paint.Align.LEFT);
-        for (int i = 0; i < 3; i++) {
-            boolean sel = (gs.lobbyWeapon == i);
-            RectF wt = wepTabs[i];
-            drawCutCard(c, wt, 7f * u,
-                    sel ? 0xDD1A2F45 : 0x990B121C,
-                    sel ? 0xFFFFD54F : 0x4478909C,
-                    sel ? 2.0f * u : 1.1f * u);
-            text(c, GameState.WSHORT[i], wt.centerX(), wt.centerY() + 5f * u,
-                    12.5f * u, sel ? 0xFFFFD54F : 0xFFB0BEC5, Paint.Align.CENTER);
-        }
+            if (gs.screen == GameState.SCREEN_PAUSED) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    if (rResume.contains(x, y)) gs.screen = GameState.SCREEN_PLAYING;
+                    else if (rRestart.contains(x, y)) { resetPointers(); gs.startNewGame(); }
+                    else if (rQuitLobby.contains(x, y)) { resetPointers(); gs.screen = GameState.SCREEN_LOBBY; }
+                    invalidate();
+                }
+                return true;
+            }
 
-        // Weapon Stat Card
-        rect.set(rx0, 174f * u, rx1, 314f * u);
-        drawCutCard(c, rect, 11f * u, 0xB80C1522, 0x4440C4FF, 1.4f * u);
-        text(c, GameState.WNAME[gs.lobbyWeapon], rect.left + 14f * u, rect.top + 28f * u,
-                18f * u, 0xFFFFFFFF, Paint.Align.LEFT);
-        String role = gs.lobbyWeapon == 0 ? "Sidearm  \u2022  Infinite Reserve"
-                : (gs.lobbyWeapon == 1 ? "Close Quarters  \u2022  8-Pellet Buckshot" : "Full-Auto  \u2022  Holo Red-Dot Sight");
-        text(c, role, rect.left + 14f * u, rect.top + 47f * u, 12f * u, 0xFF40C4FF, Paint.Align.LEFT);
+            if (gs.screen == GameState.SCREEN_GAMEOVER || gs.screen == GameState.SCREEN_VICTORY) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    if (rRestart.contains(x, y)) { resetPointers(); gs.startNewGame(); }
+                    else if (rQuitLobby.contains(x, y)) { resetPointers(); gs.screen = GameState.SCREEN_LOBBY; }
+                    invalidate();
+                }
+                return true;
+            }
 
-        String[] sLabels = {"DAMAGE", "FIRE RATE", "RANGE"};
-        float[] st = WEP_STATS[gs.lobbyWeapon];
-        for (int k = 0; k < 3; k++) {
-            float sy = rect.top + 72f * u + k * 23f * u;
-            text(c, sLabels[k], rect.left + 14f * u, sy, 11.5f * u, 0xFF90A4AE, Paint.Align.LEFT);
-            float bx0 = rect.left + 92f * u, bx1 = rect.right - 14f * u;
-            p.setColor(0x66000000);
-            barRect.set(bx0, sy - 9f * u, bx1, sy - 1f * u);
-            c.drawRoundRect(barRect, 4f * u, 4f * u, p);
-            p.setColor(k == 0 ? 0xFFFF5252 : (k == 1 ? 0xFFFFD54F : 0xFF40C4FF));
-            barRect.set(bx0, sy - 9f * u, bx0 + (bx1 - bx0) * st[k], sy - 1f * u);
-            c.drawRoundRect(barRect, 4f * u, 4f * u, p);
-        }
+            // ---- ACTIVE GAMEPLAY MULTI-TOUCH ----
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_POINTER_DOWN: {
+                    if (rPause.contains(x, y)) {
+                        resetPointers();
+                        gs.screen = GameState.SCREEN_PAUSED;
+                        return true;
+                    }
+                    if (rCamMode.contains(x, y)) {
+                        gs.toggleCameraMode();
+                        return true;
+                    }
+                    if (rDriveBtn.width() > 0 && rDriveBtn.contains(x, y)) {
+                        gs.toggleDrive();
+                        return true;
+                    }
+                    if (rReloadBtn.contains(x, y)) {
+                        gs.reload();
+                        return true;
+                    }
+                    if (rWeaponCard.contains(x, y)) {
+                        gs.cycleNextWeapon();
+                        return true;
+                    }
+                    for (int s = 0; s < 5; s++) {
+                        if (rSlotPills[s].contains(x, y)) {
+                            gs.selectWeapon(s);
+                            return true;
+                        }
+                    }
 
-        // HOW TO PLAY Button
-        drawCutCard(c, btnHelp, 10f * u,
-                pressedId == 2 ? 0xEE1E3A56 : 0xCC101E2E,
-                0xFF40C4FF, 1.8f * u);
-        text(c, "HOW TO PLAY", btnHelp.centerX(), btnHelp.centerY() + 7f * u,
-                18f * u, 0xFFECEFF1, Paint.Align.CENTER);
+                    if (gs.drivingVehicle == null) {
+                        if (rSprintBtn.contains(x, y)) { gs.toggleSprintLock(); return true; }
+                        if (rScopeBtn.contains(x, y))  { gs.toggleScope();      return true; }
+                        if (rJumpBtn.contains(x, y))   { gs.jump();             return true; }
+                        if (rCrouchBtn.contains(x, y)) { gs.toggleCrouch();     return true; }
+                        if (rGlooBtn.contains(x, y))   { gs.deployGlooWall();   return true; }
+                        if (rMedkitBtn.contains(x, y)) { gs.useMedkit();        return true; }
 
-        // DEPLOY / PLAY Primary CTA Button
-        float pulse = 0.92f + 0.08f * (float) Math.sin(gs.time * 4.0f);
-        path.reset();
-        float cut = 13f * u;
-        path.moveTo(btnPlay.left + cut, btnPlay.top);
-        path.lineTo(btnPlay.right, btnPlay.top);
-        path.lineTo(btnPlay.right, btnPlay.bottom - cut);
-        path.lineTo(btnPlay.right - cut, btnPlay.bottom);
-        path.lineTo(btnPlay.left, btnPlay.bottom);
-        path.lineTo(btnPlay.left, btnPlay.top + cut);
-        path.close();
-        p.setShader(new LinearGradient(btnPlay.left, btnPlay.top, btnPlay.right, btnPlay.bottom,
-                pressedId == 1 ? 0xFFFF6D00 : 0xFFFF3D00,
-                pressedId == 1 ? 0xFFD50000 : 0xFFB71C1C, Shader.TileMode.CLAMP));
-        c.drawPath(path, p);
-        p.setShader(null);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(2.4f * u);
-        p.setColor(((int) (220 * pulse) << 24) | 0x00FFD54F);
-        c.drawPath(path, p);
-        p.setStyle(Paint.Style.FILL);
-        text(c, "DEPLOY  \u25B6", btnPlay.centerX(), btnPlay.centerY() + 4f * u,
-                26f * u, 0xFFFFFFFF, Paint.Align.CENTER);
-        text(c, Level.NAMES[gs.mapIndex], btnPlay.centerX(), btnPlay.bottom - 9f * u,
-                11.5f * u, 0xFFFFE082, Paint.Align.CENTER);
+                        if (rRightFire.contains(x, y) && rightFirePtr == -1) {
+                            rightFirePtr = pid;
+                            lastFireX = x; lastFireY = y;
+                            gs.fireHeld = true;
+                            return true;
+                        }
+                        if (rLeftFire.contains(x, y) && leftFirePtr == -1) {
+                            leftFirePtr = pid;
+                            gs.fireHeld = true;
+                            return true;
+                        }
+                    }
 
-        // ---- HOW TO PLAY MODAL
-        if (gs.showHelp) {
-            p.setColor(0xCC03060B);
-            c.drawRect(0, 0, W, H, p);
-            drawCutCard(c, helpPanel, 16f * u, 0xF20D1724, 0xFF40C4FF, 2.4f * u);
-            text(c, "TACTICAL BRIEFING  \u2022  CONTROLS", helpPanel.centerX(), helpPanel.top + 44f * u,
-                    26f * u, 0xFF40C4FF, Paint.Align.CENTER);
+                    // Bottom-left quadrant = Floating Movement Joystick!
+                    if (x < getWidth() * 0.42f && y > getHeight() * 0.46f && movePtr == -1) {
+                        movePtr = pid;
+                        joyCenterX = x; joyCenterY = y;
+                        joyKnobX = x;   joyKnobY = y;
+                        gs.moveJoyX = 0f; gs.moveJoyY = 0f;
+                        return true;
+                    }
 
-            float lx = helpPanel.left + 36f * u;
-            float ty = helpPanel.top + 92f * u;
-            float gap = 46f * u;
-            text(c, "01  MOVEMENT:", lx, ty, 17f * u, 0xFFFFD54F, Paint.Align.LEFT);
-            text(c, "Left-side floating joystick to sprint & strafe around 3D cover.", lx + 165f * u, ty, 16.5f * u, 0xFFECEFF1, Paint.Align.LEFT);
+                    // Otherwise: smooth Free-Look Camera rotation!
+                    if (lookPtr == -1) {
+                        lookPtr = pid;
+                        lastLookX = x; lastLookY = y;
+                    }
+                    break;
+                }
 
-            text(c, "02  3D AIMING:", lx, ty + gap, 17f * u, 0xFFFFD54F, Paint.Align.LEFT);
-            text(c, "Drag right side to aim 360\u00B0 + up/down. Aim for HEADSHOTS (1.75x DMG)!", lx + 165f * u, ty + gap, 16.5f * u, 0xFFECEFF1, Paint.Align.LEFT);
+                case MotionEvent.ACTION_MOVE: {
+                    int cnt = ev.getPointerCount();
+                    for (int i = 0; i < cnt; i++) {
+                        int id = ev.getPointerId(i);
+                        float mx = ev.getX(i), my = ev.getY(i);
+                        if (id == movePtr) {
+                            float dx = mx - joyCenterX, dy = my - joyCenterY;
+                            float dist = (float) Math.sqrt(dx * dx + dy * dy);
+                            float maxR = Math.max(24f, joyRadius);
+                            if (dist > maxR) {
+                                dx = dx / dist * maxR;
+                                dy = dy / dist * maxR;
+                            }
+                            joyKnobX = joyCenterX + dx;
+                            joyKnobY = joyCenterY + dy;
+                            gs.moveJoyX = dx / maxR;
+                            gs.moveJoyY = -dy / maxR;
+                        } else if (id == rightFirePtr) {
+                            // Free Fire Drag-Aim / Drag-Up Headshot right on the Fire button!
+                            gs.addLookDelta(mx - lastFireX, my - lastFireY, true);
+                            lastFireX = mx; lastFireY = my;
+                        } else if (id == lookPtr) {
+                            gs.addLookDelta(mx - lastLookX, my - lastLookY, false);
+                            lastLookX = mx; lastLookY = my;
+                        }
+                    }
+                    break;
+                }
 
-            text(c, "03  WEAPONS:", lx, ty + gap * 2f, 17f * u, 0xFFFFD54F, Paint.Align.LEFT);
-            text(c, "Hold FIRE (you can slide thumb while firing!). Tap weapon bar or SWAP.", lx + 165f * u, ty + gap * 2f, 16.5f * u, 0xFFECEFF1, Paint.Align.LEFT);
-
-            text(c, "04  HOSTILES:", lx, ty + gap * 3f, 17f * u, 0xFFFFD54F, Paint.Align.LEFT);
-            text(c, "Raiders (Machete), Spec-Ops Soldiers (Carbines), Juggernauts (Minigun).", lx + 165f * u, ty + gap * 3f, 16.5f * u, 0xFFECEFF1, Paint.Align.LEFT);
-
-            text(c, "05  SURVIVAL:", lx, ty + gap * 4f, 17f * u, 0xFFFFD54F, Paint.Align.LEFT);
-            text(c, "Collect glowing 3D Shotguns, Carbines, Medkits & Ammo across waves.", lx + 165f * u, ty + gap * 4f, 16.5f * u, 0xFFECEFF1, Paint.Align.LEFT);
-
-            drawCutCard(c, btnBack, 10f * u, 0xFFD50000, 0xFFFFD54F, 2f * u);
-            text(c, "BACK TO LOBBY", btnBack.centerX(), btnBack.centerY() + 8f * u,
-                    20f * u, 0xFFFFFFFF, Paint.Align.CENTER);
-        }
-    }
-
-    // ---------------------------------------------------------------- COMBAT HUD
-    private void drawHud(Canvas c, int W, int H) {
-        float u = H / 540f;
-        float pad = 18f * u;
-
-        // Top-left Vital / Health Card with smooth delayed damage trail
-        rect.set(pad, pad, pad + 248f * u, pad + 56f * u);
-        drawCutCard(c, rect, 10f * u, 0x9909101A, 0x5540C4FF, 1.5f * u);
-        text(c, "VITALS", pad + 12f * u, pad + 20f * u, 12f * u, 0xFF40C4FF, Paint.Align.LEFT);
-        text(c, String.valueOf((int) Math.ceil(gs.hp)), pad + 12f * u, pad + 47f * u, 28f * u,
-                gs.hp > 30f ? 0xFFFFFFFF : 0xFFFF5252, Paint.Align.LEFT);
-
-        float bx = pad + 82f * u, bw = 152f * u, by0 = pad + 28f * u, by1 = pad + 44f * u;
-        p.setColor(0x88000000);
-        barRect.set(bx, by0, bx + bw, by1);
-        c.drawRoundRect(barRect, 5f * u, 5f * u, p);
-        // White/red delayed damage trail
-        if (gs.hpTrail > gs.hp) {
-            p.setColor(0xCCFF5252);
-            barRect.set(bx, by0, bx + bw * (gs.hpTrail / 100f), by1);
-            c.drawRoundRect(barRect, 5f * u, 5f * u, p);
-        }
-        p.setShader(new LinearGradient(bx, 0, bx + bw, 0,
-                gs.hp > 30f ? 0xFF00E676 : 0xFFFF1744,
-                gs.hp > 30f ? 0xFF40C4FF : 0xFFFF8A80, Shader.TileMode.CLAMP));
-        barRect.set(bx, by0, bx + bw * (gs.hp / 100f), by1);
-        c.drawRoundRect(barRect, 5f * u, 5f * u, p);
-        p.setShader(null);
-
-        // Top-center Wave, Hostiles & Score
-        rect.set(W * 0.5f - 145f * u, pad, W * 0.5f + 145f * u, pad + 52f * u);
-        drawCutCard(c, rect, 9f * u, 0x8809101A, 0x44FFFFFF, 1.2f * u);
-        text(c, "WAVE " + gs.wave + "  \u2022  " + Level.NAMES[gs.mapIndex],
-                W * 0.5f, pad + 21f * u, 14.5f * u, 0xFFFFD54F, Paint.Align.CENTER);
-        int alive = gs.toSpawn;
-        for (int i = 0; i < gs.enemies.size(); i++) {
-            if (!gs.enemies.get(i).dead) alive++;
-        }
-        text(c, "HOSTILES " + alive + "    SCORE " + gs.score,
-                W * 0.5f, pad + 42f * u, 16f * u, 0xFFECEFF1, Paint.Align.CENTER);
-
-        // Top-right LOBBY button + Radar Minimap
-        drawCutCard(c, btnHudLobby, 7f * u, 0x990D1724, 0x6690A4AE, 1.3f * u);
-        text(c, "LOBBY", btnHudLobby.centerX(), btnHudLobby.centerY() + 5f * u,
-                13f * u, 0xFFCFD8DC, Paint.Align.CENTER);
-        drawMinimap(c, W, H, u);
-
-        // Bottom Weapon Quick-Slots + Ammo Counter
-        for (int i = 0; i < 3; i++) {
-            RectF sl = hudWepSlots[i];
-            boolean cur = (gs.weapon == i);
-            boolean owned = gs.own[i];
-            drawCutCard(c, sl, 6f * u,
-                    cur ? 0xCC18324C : (owned ? 0x8809101A : 0x4405080D),
-                    cur ? 0xFFFFD54F : (owned ? 0x5578909C : 0x2278909C),
-                    cur ? 2.0f * u : 1.0f * u);
-            String label = (i + 1) + " " + GameState.WSHORT[i];
-            text(c, label, sl.centerX(), sl.top + 16f * u, 11f * u,
-                    cur ? 0xFFFFD54F : (owned ? 0xFFCFD8DC : 0x5590A4AE), Paint.Align.CENTER);
-            String am = !owned ? "LOCKED" : (gs.ammo[i] < 0 ? "INF" : String.valueOf(gs.ammo[i]));
-            text(c, am, sl.centerX(), sl.bottom - 6f * u, 13f * u,
-                    !owned ? 0x4490A4AE : (gs.ammo[i] == 0 ? 0xFFFF5252 : 0xFFFFFFFF), Paint.Align.CENTER);
-        }
-
-        drawCrosshair(c, W, H, u);
-
-        // Kill-feed notification under top bar
-        if (gs.killFeedT > 0f) {
-            float a = Math.min(1f, gs.killFeedT * 1.5f);
-            int col = gs.killFeedText.startsWith("HEADSHOT") ? 0x00FFD54F : 0x0069F0AE;
-            text(c, gs.killFeedText, W * 0.5f, pad + 82f * u, 20f * u,
-                    ((int) (255 * a) << 24) | col, Paint.Align.CENTER);
-        }
-
-        // Wave / Pickup banner
-        if (gs.popT > 0f) {
-            float a = Math.min(1f, gs.popT);
-            text(c, gs.popText, W * 0.5f, H * 0.29f, 40f * u,
-                    ((int) (255 * a) << 24) | 0x00FFFFFF, Paint.Align.CENTER);
-        }
-
-        // Red vignette + directional damage arc!
-        if (gs.hitFlash > 0f) {
-            p.setShader(new RadialGradient(W * 0.5f, H * 0.5f, Math.max(W, H) * 0.7f,
-                    new int[]{0x00FF0000, 0x00FF0000, ((int) (165 * gs.hitFlash) << 24) | 0x00D50000},
-                    new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, W, H, p);
-            p.setShader(null);
-
-            // Directional damage indicator arc around crosshair
-            float arcR = 92f * u;
-            rect.set(W * 0.5f - arcR, H * 0.5f - arcR, W * 0.5f + arcR, H * 0.5f + arcR);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(7f * u);
-            p.setColor(((int) (220 * gs.hitFlash) << 24) | 0x00FF1744);
-            // hurtAngle = 0 means in front (-90 deg on Android Canvas), +PI/2 means right (0 deg on Canvas)
-            float deg = (float) Math.toDegrees(gs.hurtAngle) - 90f;
-            c.drawArc(rect, deg - 26f, 52f, false, p);
-            p.setStyle(Paint.Style.FILL);
-        }
-
-        if (gs.state == GameState.PLAYING && gs.hp < 30f) {
-            float pulse = 0.5f + 0.5f * (float) Math.sin(gs.time * 6f);
-            p.setShader(new RadialGradient(W * 0.5f, H * 0.5f, Math.max(W, H) * 0.7f,
-                    new int[]{0x00FF0000, 0x00FF0000, ((int) (85 * pulse) << 24) | 0x00B71C1C},
-                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, W, H, p);
-            p.setShader(null);
-        }
-    }
-
-    private void drawCrosshair(Canvas c, int W, int H, float u) {
-        float cx = W * 0.5f, cy = H * 0.5f;
-        float gap = (6f + gs.recoil * 11f + gs.moveAmt * 4f + (gs.weapon == 1 ? 9f : 0f)) * u;
-        float len = 9f * u;
-
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(2.1f * u);
-        p.setColor(0xAA000000);
-        c.drawLine(cx - gap - len, cy + 1f, cx - gap, cy + 1f, p);
-        c.drawLine(cx + gap, cy + 1f, cx + gap + len, cy + 1f, p);
-
-        p.setColor(gs.hitMarker > 0f ? (gs.critMarker ? 0xFFFFD54F : 0xFFFF3B30) : 0xDDFFFFFF);
-        c.drawLine(cx - gap - len, cy, cx - gap, cy, p);
-        c.drawLine(cx + gap, cy, cx + gap + len, cy, p);
-        c.drawLine(cx, cy - gap - len, cx, cy - gap, p);
-        c.drawLine(cx, cy + gap, cx, cy + gap + len, p);
-
-        if (gs.hitMarker > 0f) {
-            float h2 = (gs.critMarker ? 15f : 11f) * u;
-            p.setStrokeWidth((gs.critMarker ? 3.0f : 2.2f) * u);
-            c.drawLine(cx - h2, cy - h2, cx - h2 * 0.42f, cy - h2 * 0.42f, p);
-            c.drawLine(cx + h2, cy - h2, cx + h2 * 0.42f, cy - h2 * 0.42f, p);
-            c.drawLine(cx - h2, cy + h2, cx - h2 * 0.42f, cy + h2 * 0.42f, p);
-            c.drawLine(cx + h2, cy + h2, cx + h2 * 0.42f, cy + h2 * 0.42f, p);
-        }
-        p.setStyle(Paint.Style.FILL);
-        c.drawCircle(cx, cy, 1.8f * u, p);
-    }
-
-    private void drawMinimap(Canvas c, int W, int H, float u) {
-        float cs = 4.8f * u;
-        float ox = W - 18f * u - Level.N * cs;
-        float oy = 18f * u;
-        rect.set(ox - 4f * u, oy - 4f * u, ox + Level.N * cs + 4f * u, oy + Level.N * cs + 4f * u);
-        drawCutCard(c, rect, 6f * u, 0x99060B12, 0x6640C4FF, 1.4f * u);
-
-        p.setColor(0x6690A4AE);
-        for (int y = 0; y < Level.N; y++) {
-            for (int x = 0; x < Level.N; x++) {
-                if (gs.map[y][x] > 0) {
-                    c.drawRect(ox + x * cs, oy + y * cs, ox + (x + 1) * cs, oy + (y + 1) * cs, p);
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_POINTER_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    if (action == MotionEvent.ACTION_CANCEL) {
+                        resetPointers();
+                    } else {
+                        if (pid == movePtr) {
+                            movePtr = -1;
+                            gs.moveJoyX = 0f; gs.moveJoyY = 0f;
+                        }
+                        if (pid == lookPtr) lookPtr = -1;
+                        if (pid == rightFirePtr) rightFirePtr = -1;
+                        if (pid == leftFirePtr) leftFirePtr = -1;
+                        gs.fireHeld = (rightFirePtr != -1 || leftFirePtr != -1);
+                    }
+                    break;
                 }
             }
         }
-        // FOV cone on radar
-        float px = ox + gs.posX * cs, py = oy + gs.posY * cs;
-        path.reset();
-        path.moveTo(px, py);
-        float aL = gs.ang - 0.58f, aR = gs.ang + 0.58f;
-        path.lineTo(px + (float) Math.cos(aL) * cs * 5.2f, py + (float) Math.sin(aL) * cs * 5.2f);
-        path.lineTo(px + (float) Math.cos(aR) * cs * 5.2f, py + (float) Math.sin(aR) * cs * 5.2f);
-        path.close();
-        p.setColor(0x2840C4FF);
-        c.drawPath(path, p);
-
-        p.setColor(0xFF40C4FF);
-        for (int i = 0; i < gs.picks.size(); i++) {
-            GameState.Pick pk = gs.picks.get(i);
-            if (pk.active) c.drawCircle(ox + pk.x * cs, oy + pk.y * cs, cs * 0.36f, p);
-        }
-        p.setColor(0xFFFF5252);
-        for (int i = 0; i < gs.enemies.size(); i++) {
-            GameState.Enemy e = gs.enemies.get(i);
-            if (!e.dead) c.drawCircle(ox + e.x * cs, oy + e.y * cs, cs * 0.52f, p);
-        }
-        p.setColor(0xFF00E676);
-        c.drawCircle(px, py, cs * 0.65f, p);
+        invalidate();
+        return true;
     }
 
-    private void drawTouchUi(Canvas c, int W, int H) {
-        float vw = W, vh = H;
-        float fireX = vw - vh * 0.21f, fireY = vh * 0.70f, fireR = vh * 0.145f;
-        float swX = vw - vh * 0.20f, swY = vh * 0.38f, swR = vh * 0.082f;
-        float joyR = vh * 0.165f;
-
-        // Tactical FIRE button
-        p.setColor(gs.fire ? 0x77FF3D00 : 0x28FFFFFF);
-        c.drawCircle(fireX, fireY, fireR, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(3f);
-        p.setColor(gs.fire ? 0xFFFFD54F : 0x88FFFFFF);
-        c.drawCircle(fireX, fireY, fireR, p);
-        c.drawCircle(fireX, fireY, fireR * 0.42f, p);
-        p.setStyle(Paint.Style.FILL);
-        text(c, "FIRE", fireX, fireY + fireR * 0.66f, fireR * 0.25f, 0xCCFFFFFF, Paint.Align.CENTER);
-
-        // SWAP button
-        p.setColor(0x28FFFFFF);
-        c.drawCircle(swX, swY, swR, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setColor(0x8840C4FF);
-        c.drawCircle(swX, swY, swR, p);
-        p.setStyle(Paint.Style.FILL);
-        text(c, "SWAP", swX, swY + swR * 0.16f, swR * 0.38f, 0xDDFFFFFF, Paint.Align.CENTER);
-
-        // Left Virtual Thumbstick
-        float bx, by, kx, ky;
-        if (moveId != -1) {
-            bx = joyX0; by = joyY0;
-            float dx = joyX - joyX0, dy = joyY - joyY0;
-            float len = (float) Math.sqrt(dx * dx + dy * dy);
-            if (len > joyR) {
-                dx = dx / len * joyR;
-                dy = dy / len * joyR;
-            }
-            kx = bx + dx; ky = by + dy;
-        } else {
-            bx = vw * 0.15f; by = vh * 0.72f;
-            kx = bx; ky = by;
-        }
-        p.setColor(moveId != -1 ? 0x2440C4FF : 0x14FFFFFF);
-        c.drawCircle(bx, by, joyR, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(2.6f);
-        p.setColor(moveId != -1 ? 0x9940C4FF : 0x55FFFFFF);
-        c.drawCircle(bx, by, joyR, p);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(moveId != -1 ? 0xCC40C4FF : 0x55FFFFFF);
-        c.drawCircle(kx, ky, joyR * 0.36f, p);
-    }
-
-    private void drawOver(Canvas c, int W, int H) {
-        float u = H / 540f;
-        float t = gs.time - gs.overTime;
-        float f = Math.min(1f, t / 0.7f);
-        p.setColor(((int) (205 * f) << 24) | 0x00120406);
-        c.drawRect(0, 0, W, H, p);
-        if (f < 0.4f) return;
-
-        text(c, "MISSION FAILED", W * 0.5f, H * 0.27f, 64f * u, 0xFFFF3D00, Paint.Align.CENTER);
-        text(c, "WAVE " + gs.wave + "   \u2022   ELIMINATIONS " + gs.kills
-                + "   \u2022   HEADSHOTS " + gs.headshots + "   \u2022   SCORE " + gs.score,
-                W * 0.5f, H * 0.41f, 22f * u, 0xFFECEFF1, Paint.Align.CENTER);
-
-        text(c, gs.newBest ? "\u2605  NEW RECORD SCORE!  \u2605" : ("PERSONAL BEST: " + gs.best),
-                W * 0.5f, H * 0.52f, 26f * u, 0xFFFFD54F, Paint.Align.CENTER);
-
-        if (t > 0.85f) {
-            drawCutCard(c, btnOverRetry, 10f * u, 0xFFE63900, 0xFFFFD54F, 2.0f * u);
-            text(c, "REDEPLOY  \u25B6", btnOverRetry.centerX(), btnOverRetry.centerY() + 8f * u,
-                    22f * u, 0xFFFFFFFF, Paint.Align.CENTER);
-
-            drawCutCard(c, btnOverLobby, 10f * u, 0xDD142436, 0xFF40C4FF, 1.8f * u);
-            text(c, "MAIN LOBBY", btnOverLobby.centerX(), btnOverLobby.centerY() + 8f * u,
-                    22f * u, 0xFFECEFF1, Paint.Align.CENTER);
-        }
+    private void resetPointers() {
+        movePtr = -1;
+        lookPtr = -1;
+        rightFirePtr = -1;
+        leftFirePtr = -1;
+        gs.moveJoyX = 0f;
+        gs.moveJoyY = 0f;
+        gs.fireHeld = false;
     }
 }

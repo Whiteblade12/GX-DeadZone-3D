@@ -3,312 +3,168 @@ package com.godex.gxfps;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
-
 import java.util.Random;
-import java.util.concurrent.ConcurrentLinkedQueue;
 
-/** Procedural sound: guns, enemies, pickups and a dark ambient drone. No audio files. */
-public class SoundEngine implements Runnable {
+/**
+ * Procedural Zero-Asset Audio Synthesizer for GX Dead Zone v4.0 (Free Fire Edition).
+ */
+public class SoundEngine {
 
-    public static final int PISTOL = 0;
-    public static final int SHOTGUN = 1;
-    public static final int RIFLE = 2;
-    public static final int HIT = 3;
-    public static final int DIE = 4;
-    public static final int HURT = 5;
-    public static final int PICKUP = 6;
-    public static final int STEP = 7;
-    public static final int GROWL = 8;
-    public static final int ENEMY_SHOT = 9;
-    public static final int CLICK = 10;
-    public static final int WAVE = 11;
+    private static final int SR = 22050;
+    private volatile boolean enabled = true;
+    private short[] uspPcm, shotgunPcm, mp40Pcm, scarPcm, awmPcm;
+    private short[] hitPcm, hurtPcm, glooPcm, pickupPcm, reloadPcm, jumpPcm, booyahPcm;
 
-    private static final int RATE = 22050;
-    private static final int VOICES = 14;
-    private static final double TWO_PI = 2.0 * Math.PI;
-
-    private AudioTrack track;
-    private Thread thread;
-    private volatile boolean running;
-    private volatile boolean ambient;
-    private volatile float intensity;
-    private final ConcurrentLinkedQueue<Integer> queue = new ConcurrentLinkedQueue<Integer>();
-    private final Random rnd = new Random();
-
-    private final int[] vType = new int[VOICES];
-    private final long[] vN = new long[VOICES];
-    private final float[] vPh = new float[VOICES];
-    private final float[] vLp = new float[VOICES];
-
-    public void start() {
-        if (running) {
-            return;
-        }
-        running = true;
-        thread = new Thread(this);
-        thread.start();
+    public SoundEngine() {
+        Thread init = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                buildSounds();
+            }
+        }, "GXAudioInit");
+        init.setDaemon(true);
+        init.start();
     }
 
-    public void stop() {
-        running = false;
-        if (thread != null) {
-            try {
-                thread.join();
-            } catch (InterruptedException ignored) {
-            }
-            thread = null;
+    public void setEnabled(boolean on) { enabled = on; }
+    public boolean isEnabled() { return enabled; }
+
+    private void buildSounds() {
+        Random r = new Random(4242);
+        uspPcm     = makeGun(r, 0.12f, 24f, 640.0, 0.45f);
+        shotgunPcm = makeGun(r, 0.28f,  9f, 150.0, 0.96f);
+        mp40Pcm    = makeGun(r, 0.09f, 28f, 780.0, 0.55f);
+        scarPcm    = makeGun(r, 0.15f, 18f, 440.0, 0.72f);
+        awmPcm     = makeGun(r, 0.36f,  7f, 115.0, 1.00f);
+
+        // Crisp Free Fire hitmarker tick
+        hitPcm = new short[(int) (SR * 0.055f)];
+        for (int i = 0; i < hitPcm.length; i++) {
+            float t = i / (float) SR;
+            float env = (float) Math.exp(-t * 58f);
+            hitPcm[i] = clamp((float) Math.sin(2.0 * Math.PI * 1950.0 * t) * env * 0.55f);
+        }
+
+        // Player hurt thud
+        hurtPcm = new short[(int) (SR * 0.16f)];
+        for (int i = 0; i < hurtPcm.length; i++) {
+            float t = i / (float) SR;
+            float env = (float) Math.exp(-t * 18f);
+            float v = ((float) Math.sin(2.0 * Math.PI * (125.0 - 45.0 * t) * t)
+                    + (r.nextFloat() * 2f - 1f) * 0.28f) * env * 0.7f;
+            hurtPcm[i] = clamp(v);
+        }
+
+        // Gloo Wall icy crystal deploy whoosh!
+        glooPcm = new short[(int) (SR * 0.22f)];
+        for (int i = 0; i < glooPcm.length; i++) {
+            float t = i / (float) SR;
+            float env = (float) Math.exp(-t * 11f);
+            double freq = 420.0 + t * 2400.0;
+            float v = ((float) Math.sin(2.0 * Math.PI * freq * t) * 0.55f
+                    + (r.nextFloat() * 2f - 1f) * 0.35f) * env * 0.65f;
+            glooPcm[i] = clamp(v);
+        }
+
+        // Pickup / Armor equip chime
+        pickupPcm = new short[(int) (SR * 0.18f)];
+        for (int i = 0; i < pickupPcm.length; i++) {
+            float t = i / (float) SR;
+            double f = (t < 0.08f) ? 660.0 : 990.0;
+            float env = (float) Math.exp(-(t % 0.09f) * 20f);
+            pickupPcm[i] = clamp((float) Math.sin(2.0 * Math.PI * f * t) * env * 0.5f);
+        }
+
+        // Magazine click-clack reload!
+        reloadPcm = new short[(int) (SR * 0.22f)];
+        for (int i = 0; i < reloadPcm.length; i++) {
+            float t = i / (float) SR;
+            float click1 = (t < 0.04f) ? (float) Math.exp(-t * 90f) : 0f;
+            float click2 = (t > 0.13f && t < 0.18f) ? (float) Math.exp(-(t - 0.13f) * 85f) : 0f;
+            float v = ((r.nextFloat() * 2f - 1f) * 0.5f + (float) Math.sin(2.0 * Math.PI * 920.0 * t) * 0.5f)
+                    * (click1 + click2) * 0.7f;
+            reloadPcm[i] = clamp(v);
+        }
+
+        // Jump whoosh
+        jumpPcm = new short[(int) (SR * 0.10f)];
+        for (int i = 0; i < jumpPcm.length; i++) {
+            float t = i / (float) SR;
+            float env = (float) Math.exp(-t * 26f);
+            jumpPcm[i] = clamp((float) Math.sin(2.0 * Math.PI * (180.0 + t * 900.0) * t) * env * 0.4f);
+        }
+
+        // BOOYAH! Victory Fanfare!
+        booyahPcm = new short[(int) (SR * 0.52f)];
+        double[] notes = {523.25, 659.25, 783.99, 1046.50};
+        for (int i = 0; i < booyahPcm.length; i++) {
+            float t = i / (float) SR;
+            int idx = Math.min(3, (int) (t / 0.12f));
+            float lt = t - idx * 0.12f;
+            float env = (float) Math.exp(-lt * 9f);
+            booyahPcm[i] = clamp((float) Math.sin(2.0 * Math.PI * notes[idx] * t) * env * 0.55f);
         }
     }
 
-    public void play(int type) {
-        if (queue.size() < 24) {
-            queue.add(type);
+    private short[] makeGun(Random r, float dur, float decay, double punchHz, float noiseMix) {
+        int n = (int) (SR * dur);
+        short[] out = new short[n];
+        for (int i = 0; i < n; i++) {
+            float t = i / (float) SR;
+            float env = (float) Math.exp(-t * decay);
+            float noise = (r.nextFloat() * 2f - 1f) * noiseMix;
+            float body = (float) Math.sin(2.0 * Math.PI * punchHz * Math.exp(-t * 14.0) * t) * (1f - noiseMix * 0.42f);
+            out[i] = clamp((noise + body) * env * 0.90f);
         }
+        return out;
     }
 
-    /** Ambient drone on/off and how tense it is (0..1). */
-    public void setAmbient(boolean on, float tension) {
-        ambient = on;
-        intensity = tension;
+    private short clamp(float v) {
+        if (v > 1f) v = 1f;
+        if (v < -1f) v = -1f;
+        return (short) (v * 30500f);
     }
 
-    @Override
-    public void run() {
-        int min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT);
-        if (min <= 0) {
-            min = 4096;
-        }
-        try {
-            track = new AudioTrack(AudioManager.STREAM_MUSIC, RATE, AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 4096), AudioTrack.MODE_STREAM);
-            track.play();
-        } catch (Exception e) {
-            running = false;
-            return;
-        }
-        for (int i = 0; i < VOICES; i++) {
-            vType[i] = -1;
-        }
+    public void playWeapon(int w) {
+        if (w == 0) play(uspPcm);
+        else if (w == 1) play(shotgunPcm);
+        else if (w == 2) play(mp40Pcm);
+        else if (w == 3) play(scarPcm);
+        else play(awmPcm);
+    }
 
-        float droneVol = 0f, d1 = 0f, d2 = 0f, d3 = 0f, lp1 = 0f, lp2 = 0f, lfo = 0f;
-        long beatN = 0;
-        short[] buf = new short[441];
+    public void playHit()    { play(hitPcm); }
+    public void playHurt()   { play(hurtPcm); }
+    public void playGloo()   { play(glooPcm); }
+    public void playPickup() { play(pickupPcm); }
+    public void playReload() { play(reloadPcm); }
+    public void playJump()   { play(jumpPcm); }
+    public void playBooyah() { play(booyahPcm); }
 
-        while (running) {
-            Integer ev;
-            while ((ev = queue.poll()) != null) {
-                int slot = -1;
-                for (int i = 0; i < VOICES; i++) {
-                    if (vType[i] < 0) {
-                        slot = i;
-                        break;
+    private void play(final short[] pcm) {
+        if (!enabled || pcm == null) return;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                AudioTrack at = null;
+                try {
+                    at = new AudioTrack(
+                            AudioManager.STREAM_MUSIC, SR,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            pcm.length * 2, AudioTrack.MODE_STATIC);
+                    at.write(pcm, 0, pcm.length);
+                    at.play();
+                    Thread.sleep((pcm.length * 1000L) / SR + 40L);
+                } catch (Throwable ignored) {
+                } finally {
+                    if (at != null) {
+                        try { at.release(); } catch (Throwable ignored) {}
                     }
                 }
-                if (slot < 0) {
-                    slot = 0;
-                }
-                vType[slot] = ev;
-                vN[slot] = 0;
-                vPh[slot] = 0f;
-                vLp[slot] = 0f;
             }
-
-            boolean amb = ambient;
-            float tension = intensity;
-            for (int i = 0; i < buf.length; i++) {
-                float noise = rnd.nextFloat() * 2f - 1f;
-                float s = 0f;
-
-                // ---- ambient drone + heartbeat
-                droneVol += ((amb ? 1f : 0f) - droneVol) * 0.0003f;
-                if (droneVol > 0.001f) {
-                    d1 += 55f / RATE;
-                    if (d1 >= 1f) d1 -= 1f;
-                    d2 += 55.6f / RATE;
-                    if (d2 >= 1f) d2 -= 1f;
-                    d3 += (82.4f + 4f * (float) Math.sin(lfo)) / RATE;
-                    if (d3 >= 1f) d3 -= 1f;
-                    lfo += 0.00012f;
-                    float raw = (d1 * 2f - 1f) + (d2 * 2f - 1f) * 0.9f + (d3 * 2f - 1f) * 0.4f;
-                    lp1 += (raw - lp1) * 0.025f;
-                    lp2 += (lp1 - lp2) * 0.05f;
-                    s += lp2 * 0.16f * droneVol;
-                    float period = RATE * (1.5f - tension * 0.7f);
-                    float bt = (beatN % (long) period) / (float) RATE;
-                    if (bt < 0.18f) {
-                        s += (float) Math.sin(TWO_PI * (62f - 100f * bt) * bt) * 0.18f * (1f - bt / 0.18f)
-                                * droneVol * (0.5f + tension);
-                    }
-                    beatN++;
-                }
-
-                // ---- effects
-                for (int v = 0; v < VOICES; v++) {
-                    int type = vType[v];
-                    if (type < 0) {
-                        continue;
-                    }
-                    float t = vN[v] / (float) RATE;
-                    float out = 0f;
-                    boolean done = false;
-                    switch (type) {
-                        case PISTOL: {
-                            if (t > 0.25f) {
-                                done = true;
-                                break;
-                            }
-                            vLp[v] += (noise - vLp[v]) * 0.55f;
-                            vPh[v] += (170f - 400f * t) / RATE;
-                            out = (vLp[v] * (float) Math.exp(-t * 26f) * 0.9f
-                                    + (float) Math.sin(TWO_PI * vPh[v]) * (float) Math.exp(-t * 18f) * 0.8f) * 0.42f;
-                            break;
-                        }
-                        case SHOTGUN: {
-                            if (t > 0.7f) {
-                                done = true;
-                                break;
-                            }
-                            vLp[v] += (noise - vLp[v]) * 0.30f;
-                            vPh[v] += Math.max(25f, 110f - 140f * t) / RATE;
-                            out = (vLp[v] * (float) Math.exp(-t * 8f) * 1.3f
-                                    + (float) Math.sin(TWO_PI * vPh[v]) * (float) Math.exp(-t * 9f)) * 0.55f;
-                            break;
-                        }
-                        case RIFLE: {
-                            if (t > 0.16f) {
-                                done = true;
-                                break;
-                            }
-                            vLp[v] += (noise - vLp[v]) * 0.6f;
-                            vPh[v] += (210f - 600f * t) / RATE;
-                            out = (vLp[v] * (float) Math.exp(-t * 34f) * 0.9f
-                                    + (float) Math.sin(TWO_PI * vPh[v]) * (float) Math.exp(-t * 28f)) * 0.36f;
-                            break;
-                        }
-                        case HIT: {
-                            if (t > 0.12f) {
-                                done = true;
-                                break;
-                            }
-                            vPh[v] += (130f - 300f * t) / RATE;
-                            float saw = (vPh[v] % 1f) * 2f - 1f;
-                            out = (saw * 0.6f + noise * 0.4f) * 0.22f * (1f - t / 0.12f);
-                            break;
-                        }
-                        case DIE: {
-                            if (t > 0.8f) {
-                                done = true;
-                                break;
-                            }
-                            vPh[v] += Math.max(35f, 150f - 130f * t) / RATE;
-                            float saw = (vPh[v] % 1f) * 2f - 1f;
-                            vLp[v] += (noise - vLp[v]) * 0.2f;
-                            out = (saw * 0.7f + vLp[v] * 0.5f) * 0.26f * (1f - t / 0.8f);
-                            break;
-                        }
-                        case HURT: {
-                            if (t > 0.3f) {
-                                done = true;
-                                break;
-                            }
-                            vPh[v] += (230f - 360f * t) / RATE;
-                            vLp[v] += (noise - vLp[v]) * 0.3f;
-                            out = ((float) Math.sin(TWO_PI * vPh[v]) * 0.6f + vLp[v] * 0.6f) * 0.3f * (1f - t / 0.3f);
-                            break;
-                        }
-                        case PICKUP: {
-                            if (t > 0.34f) {
-                                done = true;
-                                break;
-                            }
-                            float f = t < 0.09f ? 660f : (t < 0.18f ? 880f : 1100f);
-                            vPh[v] += f / RATE;
-                            out = (float) Math.sin(TWO_PI * vPh[v]) * 0.16f * (1f - t / 0.34f);
-                            break;
-                        }
-                        case STEP: {
-                            if (t > 0.09f) {
-                                done = true;
-                                break;
-                            }
-                            vLp[v] += (noise - vLp[v]) * 0.12f;
-                            out = vLp[v] * 0.28f * (1f - t / 0.09f);
-                            break;
-                        }
-                        case GROWL: {
-                            if (t > 1.0f) {
-                                done = true;
-                                break;
-                            }
-                            vPh[v] += (62f - 18f * t + 6f * (float) Math.sin(t * 40f)) / RATE;
-                            float saw = (vPh[v] % 1f) * 2f - 1f;
-                            vLp[v] += (saw - vLp[v]) * 0.12f;
-                            float env = (float) Math.sin(Math.PI * Math.min(1f, t));
-                            out = vLp[v] * 0.30f * env;
-                            break;
-                        }
-                        case ENEMY_SHOT: {
-                            if (t > 0.22f) {
-                                done = true;
-                                break;
-                            }
-                            vLp[v] += (noise - vLp[v]) * 0.4f;
-                            vPh[v] += (260f - 500f * t) / RATE;
-                            out = (vLp[v] * (float) Math.exp(-t * 20f)
-                                    + (float) Math.sin(TWO_PI * vPh[v]) * (float) Math.exp(-t * 16f) * 0.6f) * 0.22f;
-                            break;
-                        }
-                        case CLICK: {
-                            if (t > 0.05f) {
-                                done = true;
-                                break;
-                            }
-                            vPh[v] += 1500f / RATE;
-                            out = (vPh[v] % 1f < 0.5f ? 1f : -1f) * 0.08f * (1f - t / 0.05f);
-                            break;
-                        }
-                        case WAVE: {
-                            if (t > 1.3f) {
-                                done = true;
-                                break;
-                            }
-                            vPh[v] += 110f / RATE;
-                            vLp[v] += 165f / RATE;
-                            float a = (vPh[v] % 1f) * 2f - 1f;
-                            float b = (vLp[v] % 1f) * 2f - 1f;
-                            float env = (float) Math.sin(Math.PI * Math.min(1f, t / 1.3f));
-                            out = (a + b) * 0.09f * env;
-                            break;
-                        }
-                        default:
-                            done = true;
-                            break;
-                    }
-                    if (done) {
-                        vType[v] = -1;
-                    } else {
-                        s += out;
-                        vN[v]++;
-                    }
-                }
-
-                if (s > 0.95f) s = 0.95f;
-                if (s < -0.95f) s = -0.95f;
-                buf[i] = (short) (s * 32767f);
-            }
-
-            try {
-                track.write(buf, 0, buf.length);
-            } catch (Exception e) {
-                break;
-            }
-        }
-
-        try {
-            track.stop();
-            track.release();
-        } catch (Exception ignored) {
-        }
+        });
+        t.setDaemon(true);
+        t.start();
     }
 }

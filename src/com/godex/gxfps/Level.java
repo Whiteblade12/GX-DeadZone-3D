@@ -1,205 +1,520 @@
 package com.godex.gxfps;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Level data v3.0 (True 3D Edition) - 3 selectable tactical locations:
- *   0 = OUTPOST ALPHA  (Dusk Military Compound)
- *   1 = BIO-LAB SEC-7  (High-Tech Containment Facility)
- *   2 = IRON FOUNDRY   (Heavy Industrial Smelter)
- *
- * Wall material IDs:
- *   0 = open floor, 1 = red/weathered brick, 2 = reinforced concrete,
- *   3 = ribbed steel armor, 4 = high-tech panel, 5 = stenciled wood crate wall,
- *   6 = sandbag bastion, 7 = sterile medical/lab wall, 8 = industrial hazard wall.
+ * GX Dead Zone v4.0 - Battlegrounds 3D (Free Fire Open-World & TDM Architecture).
+ * Defines analytic 3D multi-story buildings (ground + 2nd floor + rooftops),
+ * real 3D window/door openings, climbable 3D staircases, balconies, roads,
+ * trees, vehicle spawns, and loot zones for:
+ *   Mode 0: CLASSIC BR   (72m x 72m Bermuda-style Open World + Safe Zone)
+ *   Mode 1: CLASH TDM    (38m x 38m Symmetrical 2-Story Pro Arena)
+ *   Mode 2: SURVIVAL     (52m x 52m Town Center Wave Holdout)
  */
 public class Level {
 
-    public static final int N = 24;
-    public static final int MAP_COUNT = 3;
+    public static final int MODE_CLASSIC_BR = 0;
+    public static final int MODE_CLASH_TDM = 1;
+    public static final int MODE_SURVIVAL = 2;
 
-    public static final String[] NAMES = {
-        "OUTPOST ALPHA",
-        "BIO-LAB SEC-7",
-        "IRON FOUNDRY"
+    public static final String[] MODE_NAMES = {
+        "CLASSIC BR",
+        "CLASH TDM",
+        "SURVIVAL"
     };
 
-    public static final String[] SUBTITLES = {
-        "Dusk Military Bastion  \u2022  Open Courtyards & Bunkers",
-        "Classified Research Wing  \u2022  Clean Labs & Airlocks",
-        "Heavy Smelter Complex  \u2022  Furnace Core & Catwalks"
+    public static final String[] MODE_SUBS = {
+        "Big Open World (72x72m)  \u2022  Multi-Story Houses, Vehicles & Safe Zone",
+        "Fast Close-Combat Arena  \u2022  2-Story Bases, Instant Gear, First to 20",
+        "Town Holdout  \u2022  Endless Tactical Squad Waves, Vehicles & Loot"
     };
 
-    /** Sky zenith RGB, Sky horizon/fog RGB, Sun/Moon key light RGB per location */
-    public static final float[][] SKY_TOP = {
-        {0.04f, 0.07f, 0.16f},
-        {0.02f, 0.08f, 0.14f},
-        {0.09f, 0.04f, 0.04f}
-    };
+    // Texture IDs used by WorldBuilder & GameView:
+    // 1 = Stucco Cream/Yellow House, 2 = Stucco Coastal Blue House,
+    // 3 = Industrial Steel/Factory,  4 = Red Brick Villa,
+    // 5 = Wood Planks (2nd floor / stairs), 6 = Concrete / Stone Trim,
+    // 7 = Shipping Container (Red/Orange),  8 = Gloo Wall Crystal Hex,
+    // 9 = Bermuda Grass Terrain, 10 = Asphalt Road, 11 = Roof Tile / Terrace
 
-    public static final float[][] SKY_HORIZON = {
-        {0.16f, 0.21f, 0.32f},
-        {0.07f, 0.20f, 0.28f},
-        {0.28f, 0.13f, 0.07f}
-    };
+    /** Solid 3D axis-aligned box for walls, pillars, parapets, containers & cover. */
+    public static class WallBox {
+        public final float x0, y0, z0, x1, y1, z1;
+        public final int tex;
 
-    public static final float[][] SUN_COLOR = {
-        {0.82f, 0.88f, 1.00f},
-        {0.70f, 0.95f, 1.00f},
-        {1.00f, 0.76f, 0.55f}
-    };
-
-    public static final String[][] MAPS = {
-        // 0: OUTPOST ALPHA
-        {
-            "666666666666666666666666",
-            "600000000000000000000006",
-            "600000111100000022220006",
-            "600000100100000020020006",
-            "600000100000000000020006",
-            "600000101100000022020006",
-            "600055000000330330000006",
-            "600055000000300030000006",
-            "600000000000300030000006",
-            "600000770770330330000006",
-            "600000700070000004404406",
-            "600000700070000004000406",
-            "600000770770000004000406",
-            "600011000000880884404406",
-            "600011000000800080000006",
-            "600000000000800080000006",
-            "600000220220880880000006",
-            "600000200020000055055006",
-            "600000200020000050005006",
-            "600000220220000055055006",
-            "600000000000000000000006",
-            "600044044000001101100006",
-            "600000000000000000000006",
-            "666666666666666666666666"
-        },
-        // 1: BIO-LAB SEC-7
-        {
-            "222222222222222222222222",
-            "200000000004400000000002",
-            "200440440000000077077002",
-            "200400040000000070007002",
-            "200400040033033070007002",
-            "200440440030003077077002",
-            "200000000000000000000002",
-            "200000000030003000055002",
-            "244000880883033000055002",
-            "200000800080000000000002",
-            "200000800080000440440002",
-            "200770880880000400040002",
-            "200770000000000400040002",
-            "200000000033033440440002",
-            "200330330030003000000002",
-            "200300030000000008808802",
-            "200300030033033008000802",
-            "200330330000000008000802",
-            "200000000000000008808802",
-            "200770770004400000000002",
-            "200700070004400055055002",
-            "200770770000000000000002",
-            "200000000000000000000002",
-            "222222222222222222222222"
-        },
-        // 2: IRON FOUNDRY
-        {
-            "111111111111111111111111",
-            "100000000003300000000001",
-            "100330330000000055055001",
-            "100300030000000050005001",
-            "100300030008800055055001",
-            "100330330008800000000001",
-            "100000000000000002202201",
-            "100550000880088002000201",
-            "100550000800008002000201",
-            "100000000000000002202201",
-            "133000000008800000000001",
-            "100000000800008004404401",
-            "100220220880088004000401",
-            "100200020000000004404401",
-            "100220220000000000000001",
-            "100000000033033000055001",
-            "100880880030003000055001",
-            "100800080030003000000001",
-            "100880880033033001101101",
-            "100000000000000001000101",
-            "100770770005500001101101",
-            "100700070005500000000001",
-            "100000000000000000000001",
-            "111111111111111111111111"
+        public WallBox(float x0, float y0, float z0, float x1, float y1, float z1, int tex) {
+            this.x0 = Math.min(x0, x1);
+            this.y0 = Math.min(y0, y1);
+            this.z0 = Math.min(z0, z1);
+            this.x1 = Math.max(x0, x1);
+            this.y1 = Math.max(y0, y1);
+            this.z1 = Math.max(z0, z1);
+            this.tex = tex;
         }
-    };
+    }
 
-    public static final float[][] PLAYER_START = {
-        {2.5f, 2.5f, 0.35f},
-        {2.5f, 1.5f, 0.15f},
-        {2.5f, 1.5f, 0.20f}
-    };
+    /** Walkable horizontal floor/roof deck slab (e.g., 2nd floor at y=3.0m or roof at y=3.2m). */
+    public static class FloorSlab {
+        public final float x0, z0, x1, z1;
+        public final float yTop, thickness;
+        public final int tex;
 
-    public static final float[][][] SPAWNS = {
-        // 0: OUTPOST ALPHA
-        {
-            {13.5f, 1.5f}, {21.5f, 1.5f}, {18.5f, 3.5f}, {14.5f, 7.5f},
-            {22.5f, 8.5f}, {8.5f, 10.5f}, {19.5f, 11.5f}, {14.5f, 14.5f},
-            {22.5f, 15.5f}, {8.5f, 18.5f}, {18.5f, 18.5f}, {2.5f, 20.5f},
-            {12.5f, 22.5f}, {21.5f, 22.5f}, {1.5f, 14.5f}, {11.5f, 11.5f}
-        },
-        // 1: BIO-LAB SEC-7
-        {
-            {14.5f, 1.5f}, {21.5f, 1.5f}, {18.5f, 3.5f}, {12.5f, 5.5f},
-            {21.5f, 6.5f}, {8.5f, 9.5f}, {17.5f, 11.5f}, {12.5f, 14.5f},
-            {22.5f, 14.5f}, {5.5f, 16.5f}, {19.5f, 16.5f}, {5.5f, 20.5f},
-            {13.5f, 22.5f}, {21.5f, 22.5f}, {1.5f, 12.5f}, {12.5f, 9.5f}
-        },
-        // 2: IRON FOUNDRY
-        {
-            {14.5f, 1.5f}, {21.5f, 1.5f}, {18.5f, 3.5f}, {11.5f, 6.5f},
-            {19.5f, 7.5f}, {11.5f, 8.5f}, {19.5f, 12.5f}, {5.5f, 13.5f},
-            {12.5f, 16.5f}, {21.5f, 17.5f}, {19.5f, 19.5f}, {5.5f, 21.5f},
-            {13.5f, 22.5f}, {22.5f, 22.5f}, {1.5f, 14.5f}, {7.5f, 10.5f}
+        public FloorSlab(float x0, float z0, float x1, float z1, float yTop, float thickness, int tex) {
+            this.x0 = Math.min(x0, x1);
+            this.z0 = Math.min(z0, z1);
+            this.x1 = Math.max(x0, x1);
+            this.z1 = Math.max(z0, z1);
+            this.yTop = yTop;
+            this.thickness = thickness;
+            this.tex = tex;
         }
-    };
+    }
 
-    /** type (0 health, 1 ammo, 2 shotgun, 3 rifle), x, y */
-    public static final float[][][] PICKUPS = {
-        {
-            {2, 7.5f, 3.5f}, {3, 14.5f, 7.5f}, {0, 8.5f, 11.5f}, {1, 18.5f, 4.5f},
-            {1, 19.5f, 11.5f}, {0, 8.5f, 17.5f}, {1, 14.5f, 15.5f}, {2, 18.5f, 18.5f},
-            {3, 6.5f, 22.5f}, {0, 16.5f, 22.5f}, {1, 2.5f, 11.5f}, {1, 11.5f, 4.5f},
-            {0, 22.5f, 12.5f}, {1, 11.5f, 19.5f}
-        },
-        {
-            {2, 5.5f, 3.5f}, {3, 12.5f, 7.5f}, {0, 18.5f, 4.5f}, {1, 8.5f, 10.5f},
-            {3, 17.5f, 12.5f}, {0, 5.5f, 20.5f}, {1, 5.5f, 15.5f}, {2, 19.5f, 17.5f},
-            {1, 1.5f, 7.5f}, {0, 14.5f, 19.5f}, {1, 21.5f, 11.5f}, {1, 9.5f, 22.5f}
-        },
-        {
-            {2, 5.5f, 3.5f}, {3, 19.5f, 8.5f}, {1, 18.5f, 3.5f}, {0, 11.5f, 8.5f},
-            {3, 19.5f, 12.5f}, {1, 5.5f, 13.5f}, {2, 12.5f, 17.5f}, {0, 5.5f, 21.5f},
-            {1, 19.5f, 19.5f}, {0, 15.5f, 14.5f}, {1, 7.5f, 6.5f}, {1, 15.5f, 22.5f}
-        }
-    };
+    /**
+     * Climbable 3D staircase ramp!
+     * dir: 0 = climbs +Z (z0 -> z1), 1 = climbs -Z (z1 -> z0),
+     *      2 = climbs +X (x0 -> x1), 3 = climbs -X (x1 -> x0).
+     */
+    public static class StairRamp {
+        public final float x0, z0, x1, z1;
+        public final float yLow, yHigh;
+        public final int dir;
+        public final int tex;
 
-    /** type (0 tactical crate, 1 fuel/bio barrel, 2 sandbag barricade), x, y */
-    public static final float[][][] PROPS = {
-        {
-            {0, 1.5f, 5.5f}, {1, 5.5f, 5.5f}, {2, 10.5f, 2.5f}, {0, 15.5f, 2.5f},
-            {1, 22.5f, 4.5f}, {2, 10.5f, 8.5f}, {0, 17.5f, 8.5f}, {1, 2.5f, 15.5f},
-            {2, 11.5f, 14.5f}, {0, 17.5f, 15.5f}, {1, 22.5f, 18.5f}, {2, 5.5f, 20.5f},
-            {0, 12.5f, 20.5f}, {1, 21.5f, 20.5f}, {2, 4.5f, 9.5f}, {0, 21.5f, 7.5f}
-        },
-        {
-            {1, 8.5f, 2.5f}, {0, 14.5f, 3.5f}, {2, 21.5f, 4.5f}, {0, 6.5f, 6.5f},
-            {1, 16.5f, 7.5f}, {2, 2.5f, 9.5f}, {1, 12.5f, 11.5f}, {0, 21.5f, 9.5f},
-            {2, 8.5f, 14.5f}, {1, 15.5f, 15.5f}, {0, 2.5f, 18.5f}, {2, 10.5f, 18.5f},
-            {1, 16.5f, 21.5f}, {0, 22.5f, 19.5f}
-        },
-        {
-            {0, 8.5f, 2.5f}, {1, 14.5f, 3.5f}, {2, 22.5f, 5.5f}, {1, 6.5f, 8.5f},
-            {0, 15.5f, 8.5f}, {2, 4.5f, 10.5f}, {1, 15.5f, 11.5f}, {0, 22.5f, 11.5f},
-            {2, 8.5f, 15.5f}, {1, 16.5f, 16.5f}, {0, 5.5f, 17.5f}, {2, 14.5f, 19.5f},
-            {1, 9.5f, 21.5f}, {0, 22.5f, 17.5f}
+        public StairRamp(float x0, float z0, float x1, float z1, float yLow, float yHigh, int dir, int tex) {
+            this.x0 = Math.min(x0, x1);
+            this.z0 = Math.min(z0, z1);
+            this.x1 = Math.max(x0, x1);
+            this.z1 = Math.max(z0, z1);
+            this.yLow = yLow;
+            this.yHigh = yHigh;
+            this.dir = dir;
+            this.tex = tex;
         }
-    };
+
+        public float heightAt(float x, float z) {
+            float t;
+            if (dir == 0) t = (z - z0) / Math.max(0.01f, z1 - z0);
+            else if (dir == 1) t = (z1 - z) / Math.max(0.01f, z1 - z0);
+            else if (dir == 2) t = (x - x0) / Math.max(0.01f, x1 - x0);
+            else t = (x1 - x) / Math.max(0.01f, x1 - x0);
+            if (t < 0f) t = 0f;
+            if (t > 1f) t = 1f;
+            return yLow + (yHigh - yLow) * t;
+        }
+    }
+
+    /** Decorative/cover outdoor object: 0=Pine/Palm Tree, 1=Boulder, 2=Supply Crate, 3=Fuel Barrel */
+    public static class EnvProp {
+        public final int type;
+        public final float x, y, z, radius;
+
+        public EnvProp(int type, float x, float y, float z, float radius) {
+            this.type = type;
+            this.x = x; this.y = y; this.z = z;
+            this.radius = radius;
+        }
+    }
+
+    /** Road strip on y=0.01m for visual road network. */
+    public static class RoadRect {
+        public final float x0, z0, x1, z1;
+        public final boolean ns; // true = North-South lane markings
+
+        public RoadRect(float x0, float z0, float x1, float z1, boolean ns) {
+            this.x0 = x0; this.z0 = z0; this.x1 = x1; this.z1 = z1;
+            this.ns = ns;
+        }
+    }
+
+    /** Complete built map data for a game mode. */
+    public static class MapDef {
+        public float worldSize;          // map spans [0 .. worldSize] in X and Z
+        public float playerX, playerY, playerZ, playerYaw;
+        public final List<WallBox> walls = new ArrayList<WallBox>();
+        public final List<FloorSlab> slabs = new ArrayList<FloorSlab>();
+        public final List<StairRamp> stairs = new ArrayList<StairRamp>();
+        public final List<EnvProp> props = new ArrayList<EnvProp>();
+        public final List<RoadRect> roads = new ArrayList<RoadRect>();
+        public final List<float[]> spawns = new ArrayList<float[]>();   // {x, y, z}
+        public final List<float[]> pickups = new ArrayList<float[]>();  // {type, x, y, z}
+        public final List<float[]> vehicles = new ArrayList<float[]>(); // {type(0=Jeep,1=Pickup), x, z, yaw}
+    }
+
+    // Pickup type IDs:
+    // 0 = Medkit, 1 = Ammo Pack, 2 = M1887 Shotgun, 3 = MP40 SMG,
+    // 4 = SCAR Assault Rifle, 5 = AWM Sniper, 6 = Gloo Wall x2,
+    // 7 = Armor Vest Upgrade, 8 = Ballistic Helmet Upgrade
+    public static final int PK_MEDKIT = 0;
+    public static final int PK_AMMO = 1;
+    public static final int PK_SHOTGUN = 2;
+    public static final int PK_MP40 = 3;
+    public static final int PK_SCAR = 4;
+    public static final int PK_AWM = 5;
+    public static final int PK_GLOO = 6;
+    public static final int PK_VEST = 7;
+    public static final int PK_HELMET = 8;
+
+    public static MapDef buildMap(int mode) {
+        if (mode == MODE_CLASH_TDM) return buildClashArena();
+        if (mode == MODE_SURVIVAL) return buildSurvivalTown();
+        return buildClassicBermuda();
+    }
+
+    // ================================================================ BUILDING HELPERS
+    private static void addWallSegWithDoorOrWin(List<WallBox> w,
+            float x0, float z0, float x1, float z1, float y0, float y1,
+            int mode, int tex) {
+        // mode: 0 = solid wall, 1 = wide doorway (1.8m wide, 2.2m high), 2 = window (2.2m wide, sill 0.95..2.10m)
+        float thick = 0.26f;
+        boolean alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0);
+        if (mode == 0) {
+            if (alongX) w.add(new WallBox(x0, y0, z0 - thick * 0.5f, x1, y1, z0 + thick * 0.5f, tex));
+            else w.add(new WallBox(x0 - thick * 0.5f, y0, z0, x0 + thick * 0.5f, y1, z1, tex));
+            return;
+        }
+        float len = alongX ? Math.abs(x1 - x0) : Math.abs(z1 - z0);
+        float openW = (mode == 1) ? 1.9f : 2.3f;
+        float side = Math.max(0.4f, (len - openW) * 0.5f);
+        float h = y1 - y0;
+
+        if (alongX) {
+            float xa = Math.min(x0, x1), xb = Math.max(x0, x1);
+            w.add(new WallBox(xa, y0, z0 - thick * 0.5f, xa + side, y1, z0 + thick * 0.5f, tex));
+            w.add(new WallBox(xb - side, y0, z0 - thick * 0.5f, xb, y1, z0 + thick * 0.5f, tex));
+            if (mode == 1) {
+                w.add(new WallBox(xa + side, y0 + Math.min(2.25f, h - 0.3f), z0 - thick * 0.5f,
+                        xb - side, y1, z0 + thick * 0.5f, tex));
+            } else {
+                w.add(new WallBox(xa + side, y0, z0 - thick * 0.5f, xb - side, y0 + 0.92f, z0 + thick * 0.5f, tex));
+                w.add(new WallBox(xa + side, y0 + Math.min(2.12f, h - 0.3f), z0 - thick * 0.5f,
+                        xb - side, y1, z0 + thick * 0.5f, tex));
+            }
+        } else {
+            float za = Math.min(z0, z1), zb = Math.max(z0, z1);
+            w.add(new WallBox(x0 - thick * 0.5f, y0, za, x0 + thick * 0.5f, y1, za + side, tex));
+            w.add(new WallBox(x0 - thick * 0.5f, y0, zb - side, x0 + thick * 0.5f, y1, zb, tex));
+            if (mode == 1) {
+                w.add(new WallBox(x0 - thick * 0.5f, y0 + Math.min(2.25f, h - 0.3f), za + side,
+                        x0 + thick * 0.5f, y1, zb - side, tex));
+            } else {
+                w.add(new WallBox(x0 - thick * 0.5f, y0, za + side, x0 + thick * 0.5f, y0 + 0.92f, zb - side, tex));
+                w.add(new WallBox(x0 - thick * 0.5f, y0 + Math.min(2.12f, h - 0.3f), za + side,
+                        x0 + thick * 0.5f, y1, zb - side, tex));
+            }
+        }
+    }
+
+    /**
+     * Builds a complete Free Fire Bermuda-style 2-Story Enterable House!
+     * Footprint: [hx .. hx+W] x [hz .. hz+D], Ground y=0..3.0m, 2nd Floor y=3.0..6.0m, Roof y=6.0m,
+     * plus an interior climbable staircase along the West wall and a walk-out 2nd-floor South balcony!
+     */
+    private static void addTwoStoryHouse(MapDef m, float hx, float hz, float W, float D, int wallTex) {
+        float h1 = 3.0f, h2 = 6.0f;
+
+        // Ground floor outer walls: Front (South z+D) & Back (North z) doorways, East/West windows!
+        addWallSegWithDoorOrWin(m.walls, hx, hz + D, hx + W, hz + D, 0f, h1, 1, wallTex);
+        addWallSegWithDoorOrWin(m.walls, hx, hz, hx + W, hz, 0f, h1, 1, wallTex);
+        addWallSegWithDoorOrWin(m.walls, hx, hz, hx, hz + D, 0f, h1, 2, wallTex);
+        addWallSegWithDoorOrWin(m.walls, hx + W, hz, hx + W, hz + D, 0f, h1, 2, wallTex);
+
+        // Interior staircase along West wall: x in [hx+0.4 .. hx+2.2], z in [hz+1.2 .. hz+D-1.2]
+        float sx0 = hx + 0.35f, sx1 = hx + 2.15f;
+        float sz0 = hz + 1.3f, sz1 = hz + D - 1.4f;
+        m.stairs.add(new StairRamp(sx0, sz0, sx1, sz1, 0f, h1, 0, 5));
+
+        // 2nd Floor Deck Slabs (leaving stairwell opening [sx0..sx1] x [sz0..sz1] open!)
+        // Main East portion of 2nd floor: [sx1 .. hx+W] x [hz .. hz+D]
+        m.slabs.add(new FloorSlab(sx1, hz, hx + W, hz + D, h1, 0.22f, 5));
+        // North landing strip in front of stair bottom
+        m.slabs.add(new FloorSlab(hx, hz, sx1, sz0, h1, 0.22f, 5));
+        // South top-of-stairs landing strip
+        m.slabs.add(new FloorSlab(hx, sz1, sx1, hz + D, h1, 0.22f, 5));
+
+        // Walk-out 2nd-floor South Balcony (extends +2.0m south from hz+D) + low safety railings!
+        m.slabs.add(new FloorSlab(hx + 1.2f, hz + D, hx + W - 1.2f, hz + D + 2.0f, h1, 0.20f, 6));
+        m.walls.add(new WallBox(hx + 1.2f, h1, hz + D + 1.85f, hx + W - 1.2f, h1 + 0.92f, hz + D + 2.0f, 6));
+        m.walls.add(new WallBox(hx + 1.2f, h1, hz + D, hx + 1.35f, h1 + 0.92f, hz + D + 2.0f, 6));
+        m.walls.add(new WallBox(hx + W - 1.35f, h1, hz + D, hx + W - 1.2f, h1 + 0.92f, hz + D + 2.0f, 6));
+
+        // 2nd Floor Walls: South doorway out to balcony, North/East/West sniper windows!
+        addWallSegWithDoorOrWin(m.walls, hx, hz + D, hx + W, hz + D, h1, h2, 1, wallTex);
+        addWallSegWithDoorOrWin(m.walls, hx, hz, hx + W, hz, h1, h2, 2, wallTex);
+        addWallSegWithDoorOrWin(m.walls, hx, hz, hx, hz + D, h1, h2, 2, wallTex);
+        addWallSegWithDoorOrWin(m.walls, hx + W, hz, hx + W, hz + D, h1, h2, 2, wallTex);
+
+        // Corner concrete trim pillars
+        float[][] corners = {{hx, hz}, {hx + W, hz}, {hx, hz + D}, {hx + W, hz + D}};
+        for (int i = 0; i < 4; i++) {
+            float cx = corners[i][0], cz = corners[i][1];
+            m.walls.add(new WallBox(cx - 0.22f, 0f, cz - 0.22f, cx + 0.22f, h2 + 0.25f, cz + 0.22f, 6));
+        }
+
+        // Top Roof Slab (with 0.35m overhang eaves!)
+        m.slabs.add(new FloorSlab(hx - 0.35f, hz - 0.35f, hx + W + 0.35f, hz + D + 0.35f, h2 + 0.20f, 0.24f, 11));
+    }
+
+    /** Single-story Village House / Garage with windows, doorway & walkable flat roof via outside stairs! */
+    private static void addRoofClimbHouse(MapDef m, float hx, float hz, float W, float D, int wallTex, boolean extStairs) {
+        float h1 = 3.1f;
+        addWallSegWithDoorOrWin(m.walls, hx, hz + D, hx + W, hz + D, 0f, h1, 1, wallTex);
+        addWallSegWithDoorOrWin(m.walls, hx, hz, hx + W, hz, 0f, h1, 2, wallTex);
+        addWallSegWithDoorOrWin(m.walls, hx, hz, hx, hz + D, 0f, h1, 1, wallTex);
+        addWallSegWithDoorOrWin(m.walls, hx + W, hz, hx + W, hz + D, 0f, h1, 2, wallTex);
+
+        // Walkable rooftop terrace + low cover parapet corners!
+        m.slabs.add(new FloorSlab(hx - 0.15f, hz - 0.15f, hx + W + 0.15f, hz + D + 0.15f, h1, 0.22f, 11));
+        m.walls.add(new WallBox(hx - 0.15f, h1, hz - 0.15f, hx + 2.2f, h1 + 0.85f, hz + 0.05f, 6));
+        m.walls.add(new WallBox(hx + W - 2.2f, h1, hz + D - 0.05f, hx + W + 0.15f, h1 + 0.85f, hz + D + 0.15f, 6));
+
+        if (extStairs) {
+            // Exterior Factory/Shipyard staircase up onto the roof along East side!
+            m.stairs.add(new StairRamp(hx + W + 0.15f, hz + 0.6f, hx + W + 1.95f, hz + D - 0.6f, 0f, h1, 0, 6));
+        }
+    }
+
+    /** Elevated Sniper Watchtower ("Clock Tower" style) with climbable stairs & railings. */
+    private static void addWatchtower(MapDef m, float tx, float tz) {
+        float h = 3.4f, S = 4.6f;
+        // 4 sturdy corner steel/concrete legs
+        m.walls.add(new WallBox(tx, 0f, tz, tx + 0.45f, h + 2.8f, tz + 0.45f, 6));
+        m.walls.add(new WallBox(tx + S - 0.45f, 0f, tz, tx + S, h + 2.8f, tz + 0.45f, 6));
+        m.walls.add(new WallBox(tx, 0f, tz + S - 0.45f, tx + 0.45f, h + 2.8f, tz + S, 6));
+        m.walls.add(new WallBox(tx + S - 0.45f, 0f, tz + S - 0.45f, tx + S, h + 2.8f, tz + S, 6));
+
+        // Walkable elevated platform + roof canopy
+        m.slabs.add(new FloorSlab(tx, tz, tx + S, tz + S, h, 0.24f, 5));
+        m.slabs.add(new FloorSlab(tx - 0.3f, tz - 0.3f, tx + S + 0.3f, tz + S + 0.3f, h + 2.8f, 0.22f, 11));
+
+        // Waist-high sniper cover walls on North, West, South (East open for staircase!)
+        m.walls.add(new WallBox(tx, h, tz, tx + S, h + 1.0f, tz + 0.22f, 3));
+        m.walls.add(new WallBox(tx, h, tz + S - 0.22f, tx + S, h + 1.0f, tz + S, 3));
+        m.walls.add(new WallBox(tx, h, tz, tx + 0.22f, h + 1.0f, tz + S, 3));
+
+        // Climbable exterior staircase on East side
+        m.stairs.add(new StairRamp(tx + S, tz + 0.5f, tx + S + 1.8f, tz + S - 0.5f, 0f, h, 1, 5));
+    }
+
+    private static void addPerimeterBoundary(MapDef m, float S) {
+        float h = 4.2f, t = 0.6f;
+        m.walls.add(new WallBox(0f, 0f, 0f, S, h, t, 6));
+        m.walls.add(new WallBox(0f, 0f, S - t, S, h, S, 6));
+        m.walls.add(new WallBox(0f, 0f, 0f, t, h, S, 6));
+        m.walls.add(new WallBox(S - t, 0f, 0f, S, h, S, 6));
+    }
+
+    // ================================================================ MODE 0: CLASSIC BR (72x72m)
+    private static MapDef buildClassicBermuda() {
+        MapDef m = new MapDef();
+        float S = 72f;
+        m.worldSize = S;
+        m.playerX = 35.5f;
+        m.playerY = 0f;
+        m.playerZ = 39.5f;
+        m.playerYaw = 3.14f;
+
+        addPerimeterBoundary(m, S);
+
+        // Main Paved Crossroads (Bimasakti Strip style!) - perfect for driving Jeep & Pickup!
+        m.roads.add(new RoadRect(32.5f, 1.0f, 38.5f, 71.0f, true));
+        m.roads.add(new RoadRect(1.0f, 33.0f, 71.0f, 39.0f, false));
+
+        // 1. NW "Pochinok" Yellow 2-Story House (x=10..19, z=10..18.5)
+        addTwoStoryHouse(m, 10f, 10f, 9.0f, 8.5f, 1);
+
+        // 2. Central-North "Peak Villa" Red-Brick 2-Story Mansion (x=42..52, z=9..18)
+        addTwoStoryHouse(m, 42f, 9f, 10.0f, 9.0f, 4);
+
+        // 3. SE "Cape Town" Coastal Blue 2-Story House (x=46..55.5, z=46..54.5)
+        addTwoStoryHouse(m, 46f, 46f, 9.5f, 8.5f, 2);
+
+        // 4. NE "Factory" Industrial Hall with Exterior Staircase to Walkable Roof! (x=54..64, z=21..30)
+        addRoofClimbHouse(m, 54f, 21f, 9.5f, 8.5f, 3, true);
+        // Shipping containers outside Factory
+        m.walls.add(new WallBox(44f, 0f, 24f, 46.4f, 2.5f, 29.5f, 7));
+        m.walls.add(new WallBox(48.5f, 0f, 25f, 50.9f, 2.5f, 30.5f, 3));
+
+        // 5. SW "Garage & Fuel Station" with Roof Stairs (x=11..20, z=47..55)
+        addRoofClimbHouse(m, 11f, 47f, 8.8f, 7.8f, 1, true);
+
+        // 6. West "Clock Tower" Sniper Watchtower (x=22, z=23)
+        addWatchtower(m, 21.5f, 22.5f);
+
+        // 7. South-Central Village Hut (x=24..30.5, z=56..62.5)
+        addRoofClimbHouse(m, 24f, 56f, 6.8f, 6.5f, 2, false);
+
+        // Roadside tactical cover walls & container stacks
+        m.walls.add(new WallBox(28.5f, 0f, 42f, 31.0f, 1.35f, 42.6f, 6));
+        m.walls.add(new WallBox(40.5f, 0f, 29.5f, 43.2f, 1.35f, 30.1f, 6));
+        m.walls.add(new WallBox(40.5f, 0f, 42.5f, 41.1f, 1.35f, 45.5f, 6));
+
+        // Lush Bermuda Trees, Boulders, Crates & Fuel Drums across the Open World!
+        float[][] trees = {
+            {5.5f, 6.5f}, {26.5f, 7.5f}, {64.5f, 7.5f}, {6.5f, 25.5f},
+            {66.5f, 15.5f}, {6.5f, 42.5f}, {7.5f, 63.5f}, {18.5f, 64.5f},
+            {42.5f, 64.5f}, {63.5f, 62.5f}, {65.5f, 45.5f}, {28.5f, 16.5f},
+            {59.5f, 54.5f}, {15.5f, 28.5f}
+        };
+        for (int i = 0; i < trees.length; i++) {
+            m.props.add(new EnvProp(0, trees[i][0], 0f, trees[i][1], 0.45f));
+        }
+        float[][] rocks = {
+            {8.5f, 31.5f}, {26.5f, 47.5f}, {58.5f, 13.5f}, {51.5f, 62.5f}, {62.5f, 40.5f}
+        };
+        for (int i = 0; i < rocks.length; i++) {
+            m.props.add(new EnvProp(1, rocks[i][0], 0f, rocks[i][1], 0.75f));
+        }
+        float[][] crates = {
+            {15.5f, 21.5f}, {30.5f, 29.5f}, {41.5f, 21.5f}, {24.5f, 42.5f},
+            {52.5f, 41.5f}, {39.5f, 54.5f}
+        };
+        for (int i = 0; i < crates.length; i++) {
+            m.props.add(new EnvProp(2, crates[i][0], 0f, crates[i][1], 0.42f));
+        }
+        m.props.add(new EnvProp(3, 21.5f, 0f, 49.5f, 0.35f));
+        m.props.add(new EnvProp(3, 53.0f, 0f, 23.5f, 0.35f));
+
+        // 2 Driveable 3D Vehicles! (0 = Tactical Open-Top 4x4 Jeep near Crossroads, 1 = Monster Pickup at Garage)
+        m.vehicles.add(new float[]{0, 35.5f, 29.5f, 0f});
+        m.vehicles.add(new float[]{1, 23.5f, 50.5f, 1.57f});
+
+        // Rich Loot Spawns (Ground Floor, 2nd Floors, Rooftops, Watchtower & Crossroads!)
+        m.pickups.add(new float[]{PK_SCAR,   15.5f, 3.0f, 14.5f}); // 2nd floor Pochinok house!
+        m.pickups.add(new float[]{PK_VEST,   16.5f, 0.0f, 14.5f});
+        m.pickups.add(new float[]{PK_MP40,   31.5f, 0.0f, 36.0f}); // Near player start!
+        m.pickups.add(new float[]{PK_GLOO,   38.5f, 0.0f, 41.5f}); // Near player start!
+        m.pickups.add(new float[]{PK_AWM,    23.8f, 3.4f, 24.8f}); // Top of Sniper Watchtower!
+        m.pickups.add(new float[]{PK_HELMET, 47.5f, 3.0f, 13.5f}); // 2nd floor Peak Villa!
+        m.pickups.add(new float[]{PK_SCAR,   46.5f, 0.0f, 13.5f});
+        m.pickups.add(new float[]{PK_SHOTGUN,58.5f, 3.1f, 25.5f}); // Factory Roof!
+        m.pickups.add(new float[]{PK_GLOO,   57.5f, 0.0f, 25.5f});
+        m.pickups.add(new float[]{PK_MP40,   15.5f, 0.0f, 51.0f}); // Garage
+        m.pickups.add(new float[]{PK_VEST,   15.5f, 3.1f, 51.0f}); // Garage roof
+        m.pickups.add(new float[]{PK_SHOTGUN,51.0f, 3.0f, 50.5f}); // 2nd floor Cape Town house
+        m.pickups.add(new float[]{PK_HELMET, 50.5f, 0.0f, 50.5f});
+        m.pickups.add(new float[]{PK_AWM,    27.5f, 0.0f, 59.0f}); // South hut
+        m.pickups.add(new float[]{PK_MEDKIT, 35.5f, 0.0f, 20.5f});
+        m.pickups.add(new float[]{PK_MEDKIT, 20.5f, 0.0f, 36.0f});
+        m.pickups.add(new float[]{PK_MEDKIT, 50.5f, 0.0f, 36.0f});
+        m.pickups.add(new float[]{PK_MEDKIT, 35.5f, 0.0f, 54.5f});
+        m.pickups.add(new float[]{PK_AMMO,   28.5f, 0.0f, 28.5f});
+        m.pickups.add(new float[]{PK_AMMO,   43.5f, 0.0f, 43.5f});
+        m.pickups.add(new float[]{PK_GLOO,   35.5f, 0.0f, 47.5f});
+
+        // Wide Battle Royale Spawn Points across all sectors
+        float[][] sp = {
+            {7.5f, 12.5f}, {24.5f, 11.5f}, {35.5f, 8.5f}, {58.5f, 9.5f},
+            {65.5f, 25.5f}, {64.5f, 42.5f}, {62.5f, 58.5f}, {48.5f, 64.5f},
+            {35.5f, 65.5f}, {16.5f, 62.5f}, {7.5f, 52.5f}, {7.5f, 36.0f},
+            {15.5f, 3.0f, 15.5f}, {47.5f, 3.0f, 14.5f}, {51.5f, 3.0f, 51.0f}, {58.5f, 3.1f, 24.5f}
+        };
+        for (int i = 0; i < sp.length; i++) {
+            if (sp[i].length == 3) m.spawns.add(new float[]{sp[i][0], sp[i][1], sp[i][2]});
+            else m.spawns.add(new float[]{sp[i][0], 0f, sp[i][1]});
+        }
+        return m;
+    }
+
+    // ================================================================ MODE 1: CLASH TDM ARENA (38x38m)
+    private static MapDef buildClashArena() {
+        MapDef m = new MapDef();
+        float S = 38f;
+        m.worldSize = S;
+        m.playerX = 19f;
+        m.playerY = 0f;
+        m.playerZ = 33.5f;
+        m.playerYaw = 3.14159f; // facing North toward enemy base!
+
+        addPerimeterBoundary(m, S);
+        m.roads.add(new RoadRect(16.0f, 1.0f, 22.0f, 37.0f, true));
+
+        // South Blue 2-Story Base House & North Yellow 2-Story Enemy Base House!
+        addTwoStoryHouse(m, 5.5f, 25.5f, 8.5f, 7.8f, 2);
+        addTwoStoryHouse(m, 24.0f, 4.7f, 8.5f, 7.8f, 1);
+
+        // East & West Climbable Sniper Roof Huts
+        addRoofClimbHouse(m, 25.0f, 24.5f, 6.8f, 6.5f, 4, true);
+        addRoofClimbHouse(m, 6.2f, 6.5f, 6.8f, 6.5f, 3, true);
+
+        // Central Clash Container Yard & Cover Walls
+        m.walls.add(new WallBox(13.2f, 0f, 17.5f, 15.8f, 2.5f, 21.5f, 7));
+        m.walls.add(new WallBox(22.2f, 0f, 16.5f, 24.8f, 2.5f, 20.5f, 3));
+        m.walls.add(new WallBox(17.2f, 0f, 18.6f, 20.8f, 1.35f, 19.4f, 6));
+        m.props.add(new EnvProp(2, 11.5f, 0f, 19.0f, 0.42f));
+        m.props.add(new EnvProp(2, 26.5f, 0f, 19.0f, 0.42f));
+        m.props.add(new EnvProp(3, 18.5f, 0f, 14.5f, 0.35f));
+        m.props.add(new EnvProp(3, 19.5f, 0f, 23.5f, 0.35f));
+        m.props.add(new EnvProp(0, 4.0f, 0f, 19.0f, 0.45f));
+        m.props.add(new EnvProp(0, 34.0f, 0f, 19.0f, 0.45f));
+
+        // Power Weapons & Gloo / Medkit Pickups in Arena
+        m.pickups.add(new float[]{PK_AWM,    19.0f, 0.0f, 19.0f});
+        m.pickups.add(new float[]{PK_SHOTGUN,10.0f, 3.0f, 29.5f});
+        m.pickups.add(new float[]{PK_GLOO,   15.5f, 0.0f, 26.5f});
+        m.pickups.add(new float[]{PK_GLOO,   22.5f, 0.0f, 26.5f});
+        m.pickups.add(new float[]{PK_MEDKIT, 19.0f, 0.0f, 29.5f});
+        m.pickups.add(new float[]{PK_MEDKIT,  9.5f, 0.0f, 19.0f});
+        m.pickups.add(new float[]{PK_MEDKIT, 28.5f, 0.0f, 19.0f});
+        m.pickups.add(new float[]{PK_VEST,   28.0f, 3.1f, 27.5f});
+        m.pickups.add(new float[]{PK_AMMO,   19.0f, 0.0f, 25.0f});
+
+        // Opposing TDM Spawns (North half + 2nd floor sniper perches)
+        float[][] sp = {
+            {19.0f, 0f, 4.5f}, {15.0f, 0f, 6.5f}, {23.0f, 0f, 6.5f},
+            {28.5f, 3.0f, 8.5f}, {9.5f, 3.1f, 9.5f}, {33.5f, 0f, 12.5f}, {4.5f, 0f, 12.5f}
+        };
+        for (int i = 0; i < sp.length; i++) m.spawns.add(sp[i]);
+        return m;
+    }
+
+    // ================================================================ MODE 2: SURVIVAL TOWN (54x54m)
+    private static MapDef buildSurvivalTown() {
+        MapDef m = new MapDef();
+        float S = 54f;
+        m.worldSize = S;
+        m.playerX = 27.0f;
+        m.playerY = 0f;
+        m.playerZ = 27.0f;
+        m.playerYaw = 0f;
+
+        addPerimeterBoundary(m, S);
+        m.roads.add(new RoadRect(24.5f, 1.0f, 29.5f, 53.0f, true));
+        m.roads.add(new RoadRect(1.0f, 24.5f, 53.0f, 29.5f, false));
+
+        addTwoStoryHouse(m, 8.0f, 8.0f, 9.0f, 8.5f, 1);
+        addTwoStoryHouse(m, 36.5f, 36.5f, 9.0f, 8.5f, 2);
+        addRoofClimbHouse(m, 36.5f, 9.0f, 8.5f, 7.5f, 4, true);
+        addWatchtower(m, 11.0f, 37.5f);
+
+        m.vehicles.add(new float[]{0, 27.0f, 21.0f, 0f});
+        m.props.add(new EnvProp(0, 6.0f, 0f, 27.0f, 0.45f));
+        m.props.add(new EnvProp(0, 48.0f, 0f, 27.0f, 0.45f));
+        m.props.add(new EnvProp(2, 22.0f, 0f, 22.0f, 0.42f));
+        m.props.add(new EnvProp(2, 32.0f, 0f, 32.0f, 0.42f));
+        m.props.add(new EnvProp(3, 22.0f, 0f, 32.0f, 0.35f));
+
+        m.pickups.add(new float[]{PK_MP40,   23.5f, 0.0f, 27.0f});
+        m.pickups.add(new float[]{PK_SCAR,   13.0f, 3.0f, 12.5f});
+        m.pickups.add(new float[]{PK_SHOTGUN,40.5f, 3.1f, 12.5f});
+        m.pickups.add(new float[]{PK_AWM,    13.2f, 3.4f, 39.5f});
+        m.pickups.add(new float[]{PK_GLOO,   30.5f, 0.0f, 27.0f});
+        m.pickups.add(new float[]{PK_VEST,   41.0f, 3.0f, 40.5f});
+        m.pickups.add(new float[]{PK_HELMET, 13.0f, 0.0f, 12.5f});
+        m.pickups.add(new float[]{PK_MEDKIT, 27.0f, 0.0f, 15.0f});
+        m.pickups.add(new float[]{PK_MEDKIT, 27.0f, 0.0f, 39.0f});
+        m.pickups.add(new float[]{PK_AMMO,   18.0f, 0.0f, 27.0f});
+        m.pickups.add(new float[]{PK_AMMO,   36.0f, 0.0f, 27.0f});
+
+        float[][] sp = {
+            {5.5f, 5.5f}, {27.0f, 4.5f}, {48.5f, 5.5f}, {48.5f, 27.0f},
+            {48.5f, 48.5f}, {27.0f, 49.5f}, {5.5f, 48.5f}, {4.5f, 27.0f},
+            {13.0f, 3.0f, 13.0f}, {41.0f, 3.0f, 41.0f}
+        };
+        for (int i = 0; i < sp.length; i++) {
+            if (sp[i].length == 3) m.spawns.add(sp[i]);
+            else m.spawns.add(new float[]{sp[i][0], 0f, sp[i][1]});
+        }
+        return m;
+    }
 }
