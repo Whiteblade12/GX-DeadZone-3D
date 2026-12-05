@@ -1,6 +1,7 @@
 package com.godex.gxfps;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -13,7 +14,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /**
- * GX Dead Zone v4.0 - Free Fire Pro Battlegrounds HUD & Interactive 3D Lobby Overlay.
+ * GX Dead Zone v5.0 - Free Fire Pro Battlegrounds HUD (graphical PNG icon set, compass, damage numbers) & Interactive 3D Lobby Overlay.
  * All UI drawing and multi-touch hit-testing use view pixel coordinates (getWidth x getHeight)
  * for 100% reliable touch alignment across every Android phone & tablet screen ratio.
  */
@@ -64,10 +65,166 @@ public class HudView extends View {
     private float lastFireX, lastFireY;
     private int leftFirePtr = -1;
 
+    // v5.0 supersampled PNG icon set + real 3D weapon silhouettes (baked from the in-game models)
+    private final Bitmap icFire, icScope, icJump, icCrouch, icSprint, icGloo, icMedkit, icDrive;
+    private final Bitmap[] wpnIcons = new Bitmap[5];
+    private final Paint bp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF dst = new RectF();
+    private final float[] projTmp = new float[4];
+
     public HudView(Context ctx, GameState gs) {
         super(ctx);
         this.gs = gs;
         tp.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        android.content.res.AssetManager am = ctx.getAssets();
+        icFire = GxAssets.loadBitmap(am, "ui/ic_fire.png");
+        icScope = GxAssets.loadBitmap(am, "ui/ic_scope.png");
+        icJump = GxAssets.loadBitmap(am, "ui/ic_jump.png");
+        icCrouch = GxAssets.loadBitmap(am, "ui/ic_crouch.png");
+        icSprint = GxAssets.loadBitmap(am, "ui/ic_sprint.png");
+        icGloo = GxAssets.loadBitmap(am, "ui/ic_gloo.png");
+        icMedkit = GxAssets.loadBitmap(am, "ui/ic_medkit.png");
+        icDrive = GxAssets.loadBitmap(am, "ui/ic_drive.png");
+        for (int i = 0; i < 5; i++) wpnIcons[i] = GxAssets.loadBitmap(am, "ui/wpn_" + i + ".png");
+    }
+
+    /** Graphical round button: PNG icon (with pressed/active glow) + small caption + optional count badge. */
+    private void drawIconBtn(Canvas c, RectF outRect, float cx, float cy, float rad, Bitmap icon,
+                             boolean active, String caption, String badge, float u) {
+        outRect.set(cx - rad, cy - rad, cx + rad, cy + rad);
+        if (icon == null) {
+            drawRoundBtn(c, outRect, cx, cy, rad, active ? Color.argb(225, 248, 174, 24) : Color.argb(160, 18, 28, 44),
+                    Color.rgb(220, 235, 255), caption, rad * 0.32f);
+            return;
+        }
+        if (active) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.argb(95, 255, 205, 60));
+            c.drawCircle(cx, cy, rad * 1.14f, p);
+        }
+        bp.setAlpha(active ? 255 : 215);
+        float s = active ? 1.06f : 1f;
+        dst.set(cx - rad * s, cy - rad * s, cx + rad * s, cy + rad * s);
+        c.drawBitmap(icon, null, dst, bp);
+        if (caption != null && caption.length() > 0) {
+            tp.setTextAlign(Paint.Align.CENTER);
+            tp.setTextSize(u * 0.018f);
+            tp.setColor(Color.argb(150, 0, 0, 0));
+            c.drawText(caption, cx + 1.5f, cy + rad + u * 0.024f + 1.5f, tp);
+            tp.setColor(Color.argb(235, 235, 244, 255));
+            c.drawText(caption, cx, cy + rad + u * 0.024f, tp);
+        }
+        if (badge != null) {
+            float bx = cx + rad * 0.72f, by = cy - rad * 0.72f, br = rad * 0.34f;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.rgb(255, 196, 36));
+            c.drawCircle(bx, by, br, p);
+            tp.setTextAlign(Paint.Align.CENTER);
+            tp.setTextSize(br * 1.15f);
+            tp.setColor(Color.rgb(24, 18, 6));
+            c.drawText(badge, bx, by + br * 0.40f, tp);
+        }
+    }
+
+    /** Free Fire style top compass ribbon with N/E/S/W + degree ticks centred on the view heading. */
+    private void drawCompass(Canvas c, int w, int h, float u) {
+        float cw = w * 0.30f, ch = h * 0.048f;
+        float cx = w * 0.5f, top = h * 0.118f;
+        rf.set(cx - cw * 0.5f, top, cx + cw * 0.5f, top + ch);
+        fillRound(c, rf, u * 0.012f, Color.argb(120, 8, 14, 24), Color.argb(70, 255, 255, 255), u * 0.0018f);
+        // heading: yaw=0 faces +Z (south on minimap), convert to compass degrees with +Z = 180
+        float heading = (float) Math.toDegrees(-gs.yaw) + 180f;
+        heading = ((heading % 360f) + 360f) % 360f;
+        float pxPerDeg = cw / 110f;
+        c.save();
+        c.clipRect(rf);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(u * 0.0022f);
+        tp.setTextAlign(Paint.Align.CENTER);
+        for (int d = -60; d <= 60; d += 5) {
+            float deg = (float) Math.floor(heading / 5f) * 5f + d;
+            float x = cx + (deg - heading) * pxPerDeg;
+            int nd = (int) (((deg % 360f) + 360f) % 360f);
+            boolean major = nd % 45 == 0;
+            p.setColor(Color.argb(major ? 230 : 120, 235, 242, 255));
+            c.drawLine(x, top + ch * (major ? 0.55f : 0.70f), x, top + ch * 0.95f, p);
+            if (major) {
+                String lbl;
+                switch (nd) {
+                    case 0: lbl = "N"; break;
+                    case 45: lbl = "NE"; break;
+                    case 90: lbl = "E"; break;
+                    case 135: lbl = "SE"; break;
+                    case 180: lbl = "S"; break;
+                    case 225: lbl = "SW"; break;
+                    case 270: lbl = "W"; break;
+                    default: lbl = "NW"; break;
+                }
+                tp.setTextSize(u * 0.020f);
+                tp.setColor(nd == 0 ? Color.rgb(255, 92, 72) : Color.WHITE);
+                c.drawText(lbl, x, top + ch * 0.48f, tp);
+            } else if (nd % 15 == 0) {
+                tp.setTextSize(u * 0.013f);
+                tp.setColor(Color.argb(160, 220, 230, 245));
+                c.drawText(String.valueOf(nd), x, top + ch * 0.45f, tp);
+            }
+        }
+        c.restore();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.rgb(255, 204, 48));
+        path.reset();
+        path.moveTo(cx, top + ch + u * 0.002f);
+        path.lineTo(cx - u * 0.009f, top + ch + u * 0.014f);
+        path.lineTo(cx + u * 0.009f, top + ch + u * 0.014f);
+        path.close();
+        c.drawPath(path, p);
+    }
+
+    /** Floating world-space damage numbers projected with the renderer's last view-projection matrix. */
+    private void drawDamageNumbers(Canvas c, int w, int h, float u) {
+        if (!gs.viewProjValid) return;
+        float[] m = gs.lastViewProj;
+        tp.setTextAlign(Paint.Align.CENTER);
+        for (int i = 0; i < gs.dmgPopups.size(); i++) {
+            float[] d = gs.dmgPopups.get(i);
+            float x = d[0], y = d[1], z = d[2];
+            float cxp = m[0] * x + m[4] * y + m[8] * z + m[12];
+            float cyp = m[1] * x + m[5] * y + m[9] * z + m[13];
+            float cwp = m[3] * x + m[7] * y + m[11] * z + m[15];
+            if (cwp <= 0.05f) continue;
+            float sx = (cxp / cwp * 0.5f + 0.5f) * w;
+            float sy = (1f - (cyp / cwp * 0.5f + 0.5f)) * h;
+            float life = Math.max(0f, Math.min(1f, d[4] / 0.9f));
+            float pop = 1f + (1f - life) * 0.15f + (life > 0.85f ? (life - 0.85f) * 3f : 0f);
+            boolean head = d[5] > 0.5f;
+            tp.setTextSize(u * (head ? 0.050f : 0.040f) * pop);
+            int a = (int) (255 * Math.min(1f, life * 2.2f));
+            String txt = String.valueOf((int) d[3]);
+            tp.setColor(Color.argb((int) (a * 0.6f), 0, 0, 0));
+            c.drawText(txt, sx + u * 0.003f, sy + u * 0.003f, tp);
+            tp.setColor(head ? Color.argb(a, 255, 62, 48) : Color.argb(a, 255, 236, 120));
+            c.drawText(txt, sx, sy, tp);
+        }
+    }
+
+    private void drawStreakBanner(Canvas c, int w, int h, float u) {
+        if (gs.streakBannerTimer <= 0f || gs.streakText.length() == 0) return;
+        float t = gs.streakBannerTimer;
+        float a = Math.min(1f, t * 2f);
+        float slide = t > 2.1f ? (t - 2.1f) * 3f : 0f;
+        float bw = w * 0.34f, bh = h * 0.085f;
+        float bx = (w - bw) * 0.5f + slide * w * 0.3f, by = h * 0.30f;
+        rf.set(bx, by, bx + bw, by + bh);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(bx, by, bx + bw * 0.5f, by,
+                new int[]{Color.argb(0, 200, 30, 24), Color.argb((int) (225 * a), 210, 36, 26), Color.argb(0, 200, 30, 24)},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.MIRROR));
+        c.drawRect(rf, p);
+        p.setShader(null);
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTextSize(u * 0.052f);
+        tp.setColor(Color.argb((int) (255 * a), 255, 228, 92));
+        c.drawText(gs.streakText, w * 0.5f + slide * w * 0.3f, by + bh * 0.70f, tp);
     }
 
     @Override
@@ -124,7 +281,7 @@ public class HudView extends View {
         c.drawText("GX DEAD ZONE", rf.left + u * 0.03f, rf.top + u * 0.068f, tp);
         tp.setTextSize(u * 0.026f);
         tp.setColor(Color.rgb(215, 234, 255));
-        c.drawText("BATTLEGROUNDS 3D  \u2022  OPEN WORLD v4.0", rf.left + u * 0.03f, rf.top + u * 0.112f, tp);
+        c.drawText("BATTLEGROUNDS 3D  \u2022  NEXT-GEN v5.0  \u2022  GLES 3.0", rf.left + u * 0.03f, rf.top + u * 0.112f, tp);
 
         // Best score & Sound button at top-right
         rSoundBtn.set(w * 0.84f, h * 0.04f, w * 0.972f, h * 0.115f);
@@ -255,8 +412,11 @@ public class HudView extends View {
         // 4. Top-Left Open-World Minimap Radar (with Safe Zone ring, Houses, Vehicles & Enemies!)
         drawMinimap(c, w, h, u);
 
-        // 5. Top-Center Match Scoreboard (ALIVE / KILLS / CLASH SCORE)
+        // 5. Top-Center Match Scoreboard (ALIVE / KILLS / CLASH SCORE) + compass ribbon
         drawTopMatchBar(c, w, h, u);
+        if (!sniperScope) drawCompass(c, w, h, u);
+        drawDamageNumbers(c, w, h, u);
+        drawStreakBanner(c, w, h, u);
 
         // 6. Top-Right Free Fire Weapon Card + Quick Weapon Slots + Reload + TPP/FPP + Pause!
         drawTopRightWeaponCluster(c, w, h, u);
@@ -431,6 +591,14 @@ public class HudView extends View {
         fillRound(c, rWeaponCard, u * 0.018f, Color.argb(185, 14, 20, 32), Color.rgb(255, 198, 38), u * 0.0035f);
 
         int cw = gs.currentWeapon;
+        if (wpnIcons[cw] != null) {
+            float ih = rWeaponCard.height() * 0.62f;
+            float iw = ih * 2.4f;
+            dst.set(rWeaponCard.right - iw - u * 0.050f, rWeaponCard.top + u * 0.006f,
+                    rWeaponCard.right - u * 0.050f, rWeaponCard.top + u * 0.006f + ih);
+            bp.setAlpha(240);
+            c.drawBitmap(wpnIcons[cw], null, dst, bp);
+        }
         tp.setTextAlign(Paint.Align.LEFT);
         tp.setTextSize(u * 0.024f);
         tp.setColor(Color.rgb(255, 208, 48));
@@ -519,7 +687,15 @@ public class HudView extends View {
             fillRound(c, rDriveBtn, u * 0.022f,
                     driving ? Color.argb(220, 195, 48, 38) : Color.argb(225, 24, 168, 92),
                     Color.WHITE, u * 0.004f);
-            drawCenteredText(c, driving ? "EXIT VEHICLE" : "DRIVE 4x4", rDriveBtn, u * 0.028f, Color.WHITE);
+            if (icDrive != null) {
+                float ir = rDriveBtn.height() * 0.42f;
+                dst.set(rDriveBtn.left + u * 0.012f, rDriveBtn.centerY() - ir, rDriveBtn.left + u * 0.012f + ir * 2f, rDriveBtn.centerY() + ir);
+                c.drawBitmap(icDrive, null, dst, bp);
+                rf.set(rDriveBtn.left + ir * 2f + u * 0.01f, rDriveBtn.top, rDriveBtn.right, rDriveBtn.bottom);
+                drawCenteredText(c, driving ? "EXIT" : "DRIVE", rf, u * 0.030f, Color.WHITE);
+            } else {
+                drawCenteredText(c, driving ? "EXIT VEHICLE" : "DRIVE 4x4", rDriveBtn, u * 0.028f, Color.WHITE);
+            }
         } else {
             rDriveBtn.set(0, 0, 0, 0);
         }
@@ -527,40 +703,24 @@ public class HudView extends View {
         if (gs.drivingVehicle != null) return; // Clean driving view while behind the wheel!
 
         // ---- [RUN >>] Auto-Sprint Lock above Joystick ----
-        drawRoundBtn(c, rSprintBtn, w * 0.078f, h * 0.495f, u * 0.052f,
-                gs.sprintLocked ? Color.argb(225, 248, 174, 24) : Color.argb(155, 18, 28, 44),
-                Color.rgb(255, 212, 68), "RUN", u * 0.022f);
+        drawIconBtn(c, rSprintBtn, w * 0.078f, h * 0.495f, u * 0.055f, icSprint, gs.sprintLocked, "RUN", null, u);
 
         // ---- Upper-Left Claw [FIRE] Button ----
-        drawRoundBtn(c, rLeftFire, w * 0.205f, h * 0.435f, u * 0.056f,
-                leftFirePtr != -1 ? Color.argb(230, 255, 92, 36) : Color.argb(150, 195, 48, 36),
-                Color.rgb(255, 196, 120), "FIRE", u * 0.022f);
+        drawIconBtn(c, rLeftFire, w * 0.205f, h * 0.435f, u * 0.058f, icFire, leftFirePtr != -1, "", null, u);
 
-        // ---- [MEDKIT +HP] & Signature Cyan [GLOO SHIELD] Buttons (Left-Center) ----
-        drawRoundBtn(c, rMedkitBtn, w * 0.305f, h * 0.865f, u * 0.052f,
-                Color.argb(180, 18, 92, 54), Color.rgb(92, 242, 155),
-                "+HP x" + gs.medkitCount, u * 0.020f);
+        // ---- Medkit & Signature Cyan Gloo Wall Buttons ----
+        drawIconBtn(c, rMedkitBtn, w * 0.305f, h * 0.865f, u * 0.054f, icMedkit, gs.healCd > 0f, "HEAL",
+                String.valueOf(gs.medkitCount), u);
+        drawIconBtn(c, rGlooBtn, w * 0.295f, h * 0.675f, u * 0.068f, icGloo, false, "GLOO WALL",
+                String.valueOf(gs.glooCount), u);
 
-        drawRoundBtn(c, rGlooBtn, w * 0.295f, h * 0.685f, u * 0.068f,
-                Color.argb(205, 16, 118, 168), Color.rgb(110, 244, 255),
-                "GLOO x" + gs.glooCount, u * 0.022f);
-
-        // ---- Right-Side Pro Free Fire Combat Arc: Main [FIRE] + [SCOPE] + [JUMP] + [CROUCH]! ----
-        drawRoundBtn(c, rRightFire, w * 0.835f, h * 0.725f, u * 0.095f,
-                rightFirePtr != -1 ? Color.argb(235, 255, 108, 28) : Color.argb(195, 224, 58, 34),
-                Color.rgb(255, 214, 92), "FIRE", u * 0.032f);
-
-        drawRoundBtn(c, rScopeBtn, w * 0.915f, h * 0.455f, u * 0.058f,
-                gs.scoped ? Color.argb(230, 248, 178, 24) : Color.argb(165, 20, 30, 48),
-                Color.rgb(135, 215, 255), "SCOPE", u * 0.021f);
-
-        drawRoundBtn(c, rJumpBtn, w * 0.930f, h * 0.640f, u * 0.056f,
-                !gs.onGround ? Color.argb(225, 72, 185, 255) : Color.argb(165, 20, 30, 48),
-                Color.rgb(215, 235, 255), "JUMP", u * 0.021f);
-
-        drawRoundBtn(c, rCrouchBtn, w * 0.715f, h * 0.875f, u * 0.054f,
-                gs.crouching ? Color.argb(225, 245, 176, 28) : Color.argb(165, 20, 30, 48),
-                Color.rgb(215, 235, 255), "CROUCH", u * 0.019f);
+        // ---- Right-Side Combat Arc: Main FIRE + SCOPE + JUMP + CROUCH ----
+        drawIconBtn(c, rRightFire, w * 0.835f, h * 0.725f, u * 0.100f, icFire, rightFirePtr != -1, "", null, u);
+        String scopeLbl = gs.currentWeapon == GameState.W_AWM ? "SCOPE 4x"
+                : (gs.currentWeapon == GameState.W_SCAR ? "SCOPE 2x" : "AIM");
+        drawIconBtn(c, rScopeBtn, w * 0.915f, h * 0.445f, u * 0.058f, icScope, gs.scoped, scopeLbl, null, u);
+        drawIconBtn(c, rJumpBtn, w * 0.930f, h * 0.632f, u * 0.058f, icJump, !gs.onGround, "JUMP", null, u);
+        drawIconBtn(c, rCrouchBtn, w * 0.715f, h * 0.872f, u * 0.056f, icCrouch, gs.crouching, "CROUCH", null, u);
     }
 
     private void drawRoundBtn(Canvas c, RectF outRect, float cx, float cy, float rad,

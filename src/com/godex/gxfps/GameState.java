@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * GX Dead Zone v4.0 - Battlegrounds 3D (Free Fire Open-World Simulation & Combat Engine).
+ * GX Dead Zone v5.0 - Battlegrounds 3D (Free Fire Open-World Simulation & Combat Engine).
  * Thread-safe (synchronized on GameState instance between GL thread and UI touch thread).
  */
 public class GameState {
@@ -184,6 +184,14 @@ public class GameState {
 
     // ---- HUD Feedback ----
     public float hitMarkerTimer = 0f;
+    // v5.0 floating damage numbers {x, y, z, dmg, life, headshot(0/1)} + kill-streak banners
+    public final java.util.ArrayList<float[]> dmgPopups = new java.util.ArrayList<float[]>();
+    public final float[] lastViewProj = new float[16];
+    public boolean viewProjValid = false;
+    public int killStreak = 0;
+    public float killStreakTimer = 0f;
+    public String streakText = "";
+    public float streakBannerTimer = 0f;
     public boolean lastHitHeadshot = false;
     public float hurtFlashTimer = 0f;
     public float pickupFlashTimer = 0f;
@@ -544,6 +552,14 @@ public class GameState {
         if (fireTimer > 0f) fireTimer -= dt;
         if (muzzleTimer > 0f) muzzleTimer -= dt;
         if (hitMarkerTimer > 0f) hitMarkerTimer -= dt;
+        if (killStreakTimer > 0f) killStreakTimer -= dt;
+        if (streakBannerTimer > 0f) streakBannerTimer -= dt;
+        for (int pi = dmgPopups.size() - 1; pi >= 0; pi--) {
+            float[] dp = dmgPopups.get(pi);
+            dp[4] -= dt;
+            dp[1] += dt * 0.9f;
+            if (dp[4] <= 0f) dmgPopups.remove(pi);
+        }
         if (hurtFlashTimer > 0f) hurtFlashTimer -= dt;
         if (pickupFlashTimer > 0f) pickupFlashTimer -= dt;
         if (waveBannerTimer > 0f) waveBannerTimer -= dt;
@@ -1051,7 +1067,7 @@ public class GameState {
         if (anyHit) {
             hitMarkerTimer = 0.18f;
             lastHitHeadshot = anyHead;
-            sound.playHit();
+            if (anyHead) sound.playHeadshot(); else sound.playHit();
         }
         if (magAmmo[w] == 0) reload();
     }
@@ -1060,8 +1076,19 @@ public class GameState {
         if (!e.alive) return;
         e.hp -= dmg;
         e.hurtFlash = 0.15f;
+        if (dmgPopups.size() < 24) {
+            dmgPopups.add(new float[]{e.x + (float) (Math.random() - 0.5) * 0.4f,
+                    e.visualY + (headshot ? 1.95f : 1.55f), e.z, Math.round(dmg), 0.9f, headshot ? 1f : 0f});
+        }
         if (e.hp <= 0f) {
             e.alive = false;
+            killStreak = (killStreakTimer > 0f) ? killStreak + 1 : 1;
+            killStreakTimer = 7.0f;
+            if (killStreak >= 2) {
+                streakText = killStreak == 2 ? "DOUBLE KILL" : (killStreak == 3 ? "TRIPLE KILL"
+                        : (killStreak == 4 ? "MEGA KILL" : "UNSTOPPABLE x" + killStreak));
+                streakBannerTimer = 2.4f;
+            }
             e.deathTimer = 0.80f;
             kills++;
             if (headshot) headshots++;

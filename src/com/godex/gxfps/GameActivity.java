@@ -9,7 +9,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 /**
- * Main Fullscreen Host Activity for GX Dead Zone v4.0 - Battlegrounds 3D (Free Fire Edition).
+ * Main Fullscreen Host Activity for GX Dead Zone v5.0 - Battlegrounds 3D (Free Fire Edition).
  * Layers the native-resolution 2D Pro HUD directly above the True-3D OpenGL ES 2.0 GLSurfaceView.
  */
 public class GameActivity extends Activity {
@@ -25,9 +25,16 @@ public class GameActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams wlp = getWindow().getAttributes();
+            wlp.layoutInDisplayCutoutMode = android.os.Build.VERSION.SDK_INT >= 30
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(wlp);
+        }
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
-        sound = new SoundEngine();
+        sound = new SoundEngine(this);
         gameState = new GameState(this, sound);
         hudView = new HudView(this, gameState);
         glView = new GameView(this, gameState, hudView);
@@ -65,10 +72,18 @@ public class GameActivity extends Activity {
         super.onResume();
         if (glView != null) glView.onResume();
         if (hudView != null) hudView.invalidate();
+        if (sound != null) sound.onResume();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (sound != null) sound.shutdown();
+        super.onDestroy();
     }
 
     @Override
     protected void onPause() {
+        if (sound != null) sound.onPause();
         if (gameState != null) {
             synchronized (gameState) {
                 gameState.moveJoyX = 0f;

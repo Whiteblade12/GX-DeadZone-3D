@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * GX Dead Zone v4.0 - Battlegrounds 3D (Free Fire Open-World & TDM Architecture).
+ * GX Dead Zone v5.0 - Battlegrounds 3D (Free Fire Open-World & TDM Architecture).
  * Defines analytic 3D multi-story buildings (ground + 2nd floor + rooftops),
  * real 3D window/door openings, climbable 3D staircases, balconies, roads,
  * trees, vehicle spawns, and loot zones for:
@@ -139,6 +139,8 @@ public class Level {
         public final List<float[]> spawns = new ArrayList<float[]>();   // {x, y, z}
         public final List<float[]> pickups = new ArrayList<float[]>();  // {type, x, y, z}
         public final List<float[]> vehicles = new ArrayList<float[]>(); // {type(0=Jeep,1=Pickup), x, z, yaw}
+        public final List<float[]> decor = new ArrayList<float[]>();    // visual-only {x0,y0,z0,x1,y1,z1,kind}
+        public final List<float[]> roofs = new ArrayList<float[]>();    // pitched hip roofs {x0,z0,x1,z1,yBase,rise}
     }
 
     // Pickup type IDs:
@@ -155,10 +157,69 @@ public class Level {
     public static final int PK_VEST = 7;
     public static final int PK_HELMET = 8;
 
+    // Visual-only architectural detail collected while building (window frames, sills, shutters, door frames, roofs)
+    private static final List<float[]> PENDING_DECOR = new ArrayList<float[]>();
+    private static final List<float[]> PENDING_ROOFS = new ArrayList<float[]>();
+
     public static MapDef buildMap(int mode) {
-        if (mode == MODE_CLASH_TDM) return buildClashArena();
-        if (mode == MODE_SURVIVAL) return buildSurvivalTown();
-        return buildClassicBermuda();
+        synchronized (PENDING_DECOR) {
+            PENDING_DECOR.clear();
+            PENDING_ROOFS.clear();
+            MapDef m;
+            if (mode == MODE_CLASH_TDM) m = buildClashArena();
+            else if (mode == MODE_SURVIVAL) m = buildSurvivalTown();
+            else m = buildClassicBermuda();
+            m.decor.addAll(PENDING_DECOR);
+            m.roofs.addAll(PENDING_ROOFS);
+            PENDING_DECOR.clear();
+            PENDING_ROOFS.clear();
+            return m;
+        }
+    }
+
+    private static void decorBox(float x0, float y0, float z0, float x1, float y1, float z1, int kind) {
+        PENDING_DECOR.add(new float[]{Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1),
+                Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1), kind});
+    }
+
+    /** Adds window/door trim + sills + mullions + open shutters around an opening (visual only, no collision). */
+    private static void addOpeningDecor(boolean alongX, float a0, float a1, float wallC, float yLo, float yHi, boolean door) {
+        float t = 0.26f * 0.5f + 0.05f;   // trim sticks out 5cm from each wall face
+        float fw = 0.09f;                 // trim width
+        float w0 = wallC - t, w1 = wallC + t;
+        if (alongX) {
+            decorBox(a0 - fw, yLo, w0, a0, yHi + fw, w1, 0);
+            decorBox(a1, yLo, w0, a1 + fw, yHi + fw, w1, 0);
+            decorBox(a0 - fw, yHi, w0, a1 + fw, yHi + fw, w1, 0);
+        } else {
+            decorBox(w0, yLo, a0 - fw, w1, yHi + fw, a0, 0);
+            decorBox(w0, yLo, a1, w1, yHi + fw, a1 + fw, 0);
+            decorBox(w0, yHi, a0 - fw, w1, yHi + fw, a1 + fw, 0);
+        }
+        if (door) return;
+        // Protruding stone sill
+        float s0 = wallC - t - 0.06f, s1 = wallC + t + 0.06f;
+        if (alongX) decorBox(a0 - 0.16f, yLo - 0.07f, s0, a1 + 0.16f, yLo + 0.02f, s1, 0);
+        else decorBox(s0, yLo - 0.07f, a0 - 0.16f, s1, yLo + 0.02f, a1 + 0.16f, 0);
+        // Slim upper transom bar (keeps the opening shootable / jumpable)
+        float ym = yHi - 0.30f;
+        if (alongX) decorBox(a0, ym, wallC - 0.025f, a1, ym + 0.05f, wallC + 0.025f, 0);
+        else decorBox(wallC - 0.025f, ym, a0, wallC + 0.025f, ym + 0.05f, a1, 0);
+        // Open wooden louvre shutters folded flat against the outer face on both sides
+        float sw = Math.min(0.55f, (a1 - a0) * 0.30f);
+        float of0 = wallC + 0.13f, of1 = wallC + 0.19f;
+        float of0b = wallC - 0.19f, of1b = wallC - 0.13f;
+        if (alongX) {
+            decorBox(a0 - fw - sw, yLo + 0.02f, of0, a0 - fw - 0.02f, yHi, of1, 1);
+            decorBox(a1 + fw + 0.02f, yLo + 0.02f, of0, a1 + fw + sw, yHi, of1, 1);
+            decorBox(a0 - fw - sw, yLo + 0.02f, of0b, a0 - fw - 0.02f, yHi, of1b, 1);
+            decorBox(a1 + fw + 0.02f, yLo + 0.02f, of0b, a1 + fw + sw, yHi, of1b, 1);
+        } else {
+            decorBox(of0, yLo + 0.02f, a0 - fw - sw, of1, yHi, a0 - fw - 0.02f, 1);
+            decorBox(of0, yLo + 0.02f, a1 + fw + 0.02f, of1, yHi, a1 + fw + sw, 1);
+            decorBox(of0b, yLo + 0.02f, a0 - fw - sw, of1b, yHi, a0 - fw - 0.02f, 1);
+            decorBox(of0b, yLo + 0.02f, a1 + fw + 0.02f, of1b, yHi, a1 + fw + sw, 1);
+        }
     }
 
     // ================================================================ BUILDING HELPERS
@@ -180,6 +241,8 @@ public class Level {
 
         if (alongX) {
             float xa = Math.min(x0, x1), xb = Math.max(x0, x1);
+            addOpeningDecor(true, xa + side, xb - side, z0,
+                    mode == 1 ? y0 : y0 + 0.92f, y0 + Math.min(mode == 1 ? 2.25f : 2.12f, h - 0.3f), mode == 1);
             w.add(new WallBox(xa, y0, z0 - thick * 0.5f, xa + side, y1, z0 + thick * 0.5f, tex));
             w.add(new WallBox(xb - side, y0, z0 - thick * 0.5f, xb, y1, z0 + thick * 0.5f, tex));
             if (mode == 1) {
@@ -192,6 +255,8 @@ public class Level {
             }
         } else {
             float za = Math.min(z0, z1), zb = Math.max(z0, z1);
+            addOpeningDecor(false, za + side, zb - side, x0,
+                    mode == 1 ? y0 : y0 + 0.92f, y0 + Math.min(mode == 1 ? 2.25f : 2.12f, h - 0.3f), mode == 1);
             w.add(new WallBox(x0 - thick * 0.5f, y0, za, x0 + thick * 0.5f, y1, za + side, tex));
             w.add(new WallBox(x0 - thick * 0.5f, y0, zb - side, x0 + thick * 0.5f, y1, zb, tex));
             if (mode == 1) {
@@ -253,6 +318,17 @@ public class Level {
 
         // Top Roof Slab (with 0.35m overhang eaves!)
         m.slabs.add(new FloorSlab(hx - 0.35f, hz - 0.35f, hx + W + 0.35f, hz + D + 0.35f, h2 + 0.20f, 0.24f, 11));
+        // Pitched terracotta hip roof above the slab (visual) + floor-level cornice bands
+        PENDING_ROOFS.add(new float[]{hx - 0.55f, hz - 0.55f, hx + W + 0.55f, hz + D + 0.55f, h2 + 0.20f, 1.65f});
+        decorBox(hx - 0.20f, h1 - 0.12f, hz - 0.20f, hx + W + 0.20f, h1 + 0.06f, hz - 0.12f, 0);
+        decorBox(hx - 0.20f, h1 - 0.12f, hz + D + 0.12f, hx + W + 0.20f, h1 + 0.06f, hz + D + 0.20f, 0);
+        decorBox(hx - 0.20f, h1 - 0.12f, hz - 0.20f, hx - 0.12f, h1 + 0.06f, hz + D + 0.20f, 0);
+        decorBox(hx + W + 0.12f, h1 - 0.12f, hz - 0.20f, hx + W + 0.20f, h1 + 0.06f, hz + D + 0.20f, 0);
+        // Balcony balusters (white columns under the rail)
+        for (float bx = hx + 1.5f; bx < hx + W - 1.4f; bx += 0.42f) {
+            decorBox(bx - 0.035f, h1, hz + D + 1.86f, bx + 0.035f, h1 + 0.86f, hz + D + 1.99f, 0);
+        }
+        decorBox(hx + 1.15f, h1 + 0.90f, hz + D + 1.80f, hx + W - 1.15f, h1 + 1.00f, hz + D + 2.05f, 0);
     }
 
     /** Single-story Village House / Garage with windows, doorway & walkable flat roof via outside stairs! */

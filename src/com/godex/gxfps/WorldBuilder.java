@@ -21,6 +21,114 @@ public final class WorldBuilder {
         }
     }
 
+    private static void tri(MeshBuilder mb, float ax, float ay, float az, float bx, float by, float bz,
+                            float cx, float cy, float cz, float r, float g, float b, float uvScale) {
+        float ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
+        float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (nl < 1e-6f) return;
+        nx /= nl; ny /= nl; nz /= nl;
+        if (ny < 0f) { nx = -nx; ny = -ny; nz = -nz; }
+        boolean planarX = Math.abs(nx) > Math.abs(nz);
+        float au = planarX ? az : ax, bu = planarX ? bz : bx, cu = planarX ? cz : cx;
+        mb.vert(ax, ay, az, nx, ny, nz, r, g, b, au * uvScale, -ay * uvScale * 1.6f);
+        mb.vert(bx, by, bz, nx, ny, nz, r, g, b, bu * uvScale, -by * uvScale * 1.6f);
+        mb.vert(cx, cy, cz, nx, ny, nz, r, g, b, cu * uvScale, -cy * uvScale * 1.6f);
+    }
+
+    /** Hip roof: ridge along the longer axis, 4 sloped faces + flat soffit underneath. */
+    private static void addHipRoof(MeshBuilder roof, MeshBuilder trim, float x0, float z0, float x1, float z1, float yB, float rise) {
+        float w = x1 - x0, d = z1 - z0, yT = yB + rise;
+        float rr = 1.0f, rg = 1.0f, rb = 1.0f, uv = 0.55f;
+        if (w >= d) {
+            float inset = d * 0.5f, zc = (z0 + z1) * 0.5f;
+            float ra = x0 + inset, rbx = x1 - inset;
+            tri(roof, x0, yB, z0, x1, yB, z0, rbx, yT, zc, rr, rg, rb, uv);
+            tri(roof, x0, yB, z0, rbx, yT, zc, ra, yT, zc, rr, rg, rb, uv);
+            tri(roof, x1, yB, z1, x0, yB, z1, ra, yT, zc, rr, rg, rb, uv);
+            tri(roof, x1, yB, z1, ra, yT, zc, rbx, yT, zc, rr, rg, rb, uv);
+            tri(roof, x0, yB, z1, x0, yB, z0, ra, yT, zc, rr, rg, rb, uv);
+            tri(roof, x1, yB, z0, x1, yB, z1, rbx, yT, zc, rr, rg, rb, uv);
+        } else {
+            float inset = w * 0.5f, xc = (x0 + x1) * 0.5f;
+            float ra = z0 + inset, rbz = z1 - inset;
+            tri(roof, x1, yB, z0, x1, yB, z1, xc, yT, rbz, rr, rg, rb, uv);
+            tri(roof, x1, yB, z0, xc, yT, rbz, xc, yT, ra, rr, rg, rb, uv);
+            tri(roof, x0, yB, z1, x0, yB, z0, xc, yT, ra, rr, rg, rb, uv);
+            tri(roof, x0, yB, z1, xc, yT, ra, xc, yT, rbz, rr, rg, rb, uv);
+            tri(roof, x0, yB, z0, x1, yB, z0, xc, yT, ra, rr, rg, rb, uv);
+            tri(roof, x1, yB, z1, x0, yB, z1, xc, yT, rbz, rr, rg, rb, uv);
+        }
+        // White fascia band around the eaves
+        float fh = 0.16f;
+        trim.addBoxUV((x0 + x1) * 0.5f, yB - fh * 0.5f + 0.02f, z0, w, fh, 0.08f, 1.15f, 1.13f, 1.08f, w * 0.5f, 0.1f);
+        trim.addBoxUV((x0 + x1) * 0.5f, yB - fh * 0.5f + 0.02f, z1, w, fh, 0.08f, 1.15f, 1.13f, 1.08f, w * 0.5f, 0.1f);
+        trim.addBoxUV(x0, yB - fh * 0.5f + 0.02f, (z0 + z1) * 0.5f, 0.08f, fh, d, 1.15f, 1.13f, 1.08f, d * 0.5f, 0.1f);
+        trim.addBoxUV(x1, yB - fh * 0.5f + 0.02f, (z0 + z1) * 0.5f, 0.08f, fh, d, 1.15f, 1.13f, 1.08f, d * 0.5f, 0.1f);
+    }
+
+    /**
+     * Wind-animated grass blades scattered over open terrain (avoids roads & building footprints).
+     * Layout = standard 11-float vertex; UV.y = 0 at blade root, 1 at tip (drives wind sway in shader).
+     */
+    public static float[] buildGrassBlades(Level.MapDef map, int[] outCount) {
+        java.util.Random rng = new java.util.Random(1337L + (long) map.worldSize);
+        float S = map.worldSize;
+        int tufts = (int) Math.min(9000, S * S * 1.1f);
+        float[] out = new float[tufts * 3 * 3 * 11];
+        int n = 0;
+        for (int t = 0; t < tufts; t++) {
+            float x = rng.nextFloat() * S, z = rng.nextFloat() * S;
+            if (blocked(map, x, z)) continue;
+            float hue = rng.nextFloat();
+            for (int b = 0; b < 3; b++) {
+                float ang = rng.nextFloat() * 6.2832f;
+                float h = 0.22f + rng.nextFloat() * 0.30f;
+                float wdt = 0.035f + rng.nextFloat() * 0.025f;
+                float ox = x + (rng.nextFloat() - 0.5f) * 0.25f, oz = z + (rng.nextFloat() - 0.5f) * 0.25f;
+                float dx = (float) Math.cos(ang) * wdt, dz = (float) Math.sin(ang) * wdt;
+                float lean = (rng.nextFloat() - 0.5f) * 0.12f;
+                float nx = -dz, nz = dx;
+                float nl = (float) Math.sqrt(nx * nx + nz * nz) + 1e-6f;
+                nx /= nl; nz /= nl;
+                float rBase = 0.20f + hue * 0.08f, gBase = 0.42f + hue * 0.10f, bBase = 0.14f;
+                float rTip = 0.56f + hue * 0.18f, gTip = 0.80f + hue * 0.10f, bTip = 0.30f;
+                float[][] v = {
+                        {ox - dx, 0f, oz - dz, 0f, rBase, gBase, bBase},
+                        {ox + dx, 0f, oz + dz, 0f, rBase, gBase, bBase},
+                        {ox + lean, h, oz + lean * 0.5f, 1f, rTip, gTip, bTip}};
+                for (int k = 0; k < 3; k++) {
+                    out[n++] = v[k][0]; out[n++] = v[k][1]; out[n++] = v[k][2];
+                    out[n++] = nx * 0.35f; out[n++] = 0.94f; out[n++] = nz * 0.35f;
+                    out[n++] = v[k][4]; out[n++] = v[k][5]; out[n++] = v[k][6];
+                    out[n++] = 0.5f; out[n++] = v[k][3];
+                }
+            }
+        }
+        outCount[0] = n / 11;
+        return out;
+    }
+
+    private static boolean blocked(Level.MapDef map, float x, float z) {
+        for (int i = 0; i < map.roads.size(); i++) {
+            Level.RoadRect r = map.roads.get(i);
+            if (x > r.x0 - 0.3f && x < r.x1 + 0.3f && z > r.z0 - 0.3f && z < r.z1 + 0.3f) return true;
+        }
+        for (int i = 0; i < map.slabs.size(); i++) {
+            Level.FloorSlab s = map.slabs.get(i);
+            if (x > s.x0 - 0.3f && x < s.x1 + 0.3f && z > s.z0 - 0.3f && z < s.z1 + 0.3f) return true;
+        }
+        for (int i = 0; i < map.walls.size(); i++) {
+            Level.WallBox w = map.walls.get(i);
+            if (x > w.x0 - 0.2f && x < w.x1 + 0.2f && z > w.z0 - 0.2f && z < w.z1 + 0.2f) return true;
+        }
+        for (int i = 0; i < map.stairs.size(); i++) {
+            Level.StairRamp s = map.stairs.get(i);
+            if (x > s.x0 - 0.2f && x < s.x1 + 0.2f && z > s.z0 - 0.2f && z < s.z1 + 0.2f) return true;
+        }
+        return false;
+    }
+
     public static WorldMeshes buildWorld(Level.MapDef map) {
         MeshBuilder[] mbs = new MeshBuilder[NUM_TEX];
         for (int i = 0; i < NUM_TEX; i++) mbs[i] = new MeshBuilder();
@@ -131,6 +239,41 @@ public final class WorldBuilder {
                 }
             }
         }
+
+        // 5b. Architectural trim: window frames, stone sills, louvre shutters, cornices (visual only)
+        for (int i = 0; i < map.decor.size(); i++) {
+            float[] d = map.decor.get(i);
+            float sx = d[3] - d[0], sy = d[4] - d[1], sz = d[5] - d[2];
+            float cxd = (d[0] + d[3]) * 0.5f, cyd = (d[1] + d[4]) * 0.5f, czd = (d[2] + d[5]) * 0.5f;
+            if (d[6] < 0.5f) {
+                mbs[6].addBoxUV(cxd, cyd, czd, sx, sy, sz, 1.18f, 1.16f, 1.10f, Math.max(sx, sz) * 0.5f, sy * 0.5f);
+            } else {
+                mbs[5].addBoxUV(cxd, cyd, czd, sx, sy, sz, 0.42f, 0.86f, 0.80f, Math.max(sx, sz) * 0.8f, sy * 0.8f);
+            }
+        }
+
+        // 5c. Pitched terracotta hip roofs with soffits
+        for (int i = 0; i < map.roofs.size(); i++) {
+            float[] r = map.roofs.get(i);
+            addHipRoof(mbs[11], mbs[6], r[0], r[1], r[2], r[3], r[4], r[5]);
+        }
+
+        // 5d. Sandy beach ring around the island (blends grass into the ocean)
+        MeshBuilder sand = mbs[6];
+        float b0 = -6f, b1 = S + 6f, bw = 16f;
+        float sr = 1.22f, sg = 1.06f, sbl = 0.78f;
+        sand.quad(b0 - bw, -0.04f, b0, 0f, bw * 0.3f, b1 + bw, -0.04f, b0, (b1 - b0 + 2 * bw) * 0.3f, bw * 0.3f,
+                  b1 + bw, -0.04f, b0 - bw, (b1 - b0 + 2 * bw) * 0.3f, 0f, b0 - bw, -0.04f, b0 - bw, 0f, 0f,
+                  0f, 1f, 0f, sr, sg, sbl);
+        sand.quad(b0 - bw, -0.04f, b1 + bw, 0f, bw * 0.3f, b1 + bw, -0.04f, b1 + bw, (b1 - b0 + 2 * bw) * 0.3f, bw * 0.3f,
+                  b1 + bw, -0.04f, b1, (b1 - b0 + 2 * bw) * 0.3f, 0f, b0 - bw, -0.04f, b1, 0f, 0f,
+                  0f, 1f, 0f, sr, sg, sbl);
+        sand.quad(b0 - bw, -0.04f, b1, 0f, (b1 - b0) * 0.3f, b0, -0.04f, b1, bw * 0.3f, (b1 - b0) * 0.3f,
+                  b0, -0.04f, b0, bw * 0.3f, 0f, b0 - bw, -0.04f, b0, 0f, 0f,
+                  0f, 1f, 0f, sr, sg, sbl);
+        sand.quad(b1, -0.04f, b1, 0f, (b1 - b0) * 0.3f, b1 + bw, -0.04f, b1, bw * 0.3f, (b1 - b0) * 0.3f,
+                  b1 + bw, -0.04f, b0, bw * 0.3f, 0f, b1, -0.04f, b0, 0f, 0f,
+                  0f, 1f, 0f, sr, sg, sbl);
 
         // 6. Distant Mountain & Island Horizon Ring (gives epic outdoor Bermuda Vista!)
         MeshBuilder sky = new MeshBuilder();

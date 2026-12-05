@@ -1,31 +1,51 @@
-# GX Dead Zone v4.0 — Battlegrounds 3D (Free Fire Open-World Edition)
+# GX Dead Zone v5.0 — Next-Gen Battlegrounds 3D (Free Fire-style)
 
-A pure-Java **True 3D OpenGL ES 2.0** Battle Royale & Clash TDM shooter inspired by **Garena Free Fire** (`com.godex.gxfps`), engineered with zero external runtime asset dependencies (100% procedural 256×256 mipmapped textures, sculpted multi-slice 3D human anatomy, analytic 2-bone arm IK, and synthesized audio).
+A **True 3D OpenGL ES 3.0** Android battle-royale / TDM shooter (`com.godex.gxfps`), inspired by Garena Free Fire. Pure Java with a self-contained APK: all models, animations, textures and audio ship inside the app, with no runtime downloads.
 
-## Key v4.0 Upgrades
+| Lobby | In-match (TPP) |
+|---|---|
+| ![lobby](screenshots/v5_lobby.jpg) | ![game](screenshots/v5_game1.jpg) |
 
-1. **Multi-Story Open World (`72m × 72m` Bermuda Town) + 3 Modes**
-   - **CLASSIC BR**: Large sunlit outdoor island with paved crossroads, trees, boulders, **7 enterable multi-story houses/towers/factory**, real 3D doorways & shoot-through windows, **12-step climbable staircases**, 2nd-floor balconies, walkable rooftops, shrinking **3D Blue Safe Zone**, and 25-survivor **`BOOYAH!`** progression.
-   - **CLASH TDM**: Fast-paced `38m × 38m` symmetrical 2-story arena — instant competitive loadout (`SCAR` + `MP40` + `M1887` + `Lv.2 Armor` + `3 Gloo Walls`), respawns, **First to 20 Kills**.
-   - **SURVIVAL WAVES**: Escalating squad waves across a `54m × 54m` town center with vehicles and ground loot.
+## What's new in v5.0 (complete overhaul of v4)
 
-2. **Driveable 3D Vehicles + Instant 3D Gloo Wall Shield + Armor**
-   - **Vehicles**: Hop into the **4×4 Tactical Offroad Jeep** or **Monster Sports Pickup Truck** (`DRIVE` / `EXIT`), spinning & steering 3D wheels, `KM/H` speedometer, and high-speed roadkill knockdowns.
-   - **Gloo Wall (`GLOO`)**: Instantly deploys a curved hexagonal cyan **3D crystal shield** that blocks bullets (`240 HP`), stops rushers, and can be jumped onto to climb roofs.
-   - **Equipment & Arsenal**: Wearable **Lv.1–3 Ballistic Vests & Helmets** (visibly rendered on your 3D character!), **Medkits (`+HP`)**, and **5 iconic weapons**: `G18 Pistol`, `M1887 Shotgun`, `MP40 SMG`, `SCAR Rifle` (2x Red-Dot), and `AWM Sniper` (full **4x Telescopic Mil-Dot Scope**).
+### Skeletal animation
+- GPU-skinned human soldier (Mixamo rig, 22 bones, ~11k triangles, 4 uniform skins at 1024 px).
+- 16 baked clips at 24 frames each, in rifle and pistol stances: Idle, Walk, Run, ADS, Crouch-Idle, Crouch-Walk, Jump, Death.
+- Smooth cross-fades between clips, with an upper-body ADS layer.
+- Spine/neck pitch aiming with recoil kick.
+- Weapons are locked to the hand bones with 2-bone IK, so both hands stay on the grip and handguard.
 
-3. **Sculpted 3D Human Characters + Exact 2-Bone Analytic Arm IK + Smooth AI**
-   - Smooth multi-ring lofted human anatomy, streetwear-tactical jackets, styled hair/caps/headsets/visors, cargo joggers, and high-top sneakers.
-   - **Exact 2-Bone Law-of-Cosines Arm IK Solver**: both hands lock onto every weapon's pistol grip and forend handguard with zero floating across standing, running, crouching, jumping, and vertical aiming.
-   - **Smooth Velocity-Interpolated Squad AI**: silky acceleration, shortest-arc yaw slerp, stair climbing onto 2nd floors, tactical crouch-peeking, and Safe Zone rotation.
+### Graphics (GLES 3.0)
+- Real-time sun shadows: 2048 PCF shadow map with texel snapping.
+- Per-pixel lighting: specular, rim and hemisphere ambient, plus ACES tonemapping and fog.
+- Procedural sky with clouds, an animated ocean with a sand shoreline, and wind-swept grass blades.
+- Real 3D assets: 5 guns (USP, M1887, MP40, SCAR, AWM), a Kenney jeep and pickup with steering wheels, and palms, trees and crates.
+- Multi-story enterable houses with hip roofs, cornices, window trims, balusters, 12-step stairs and balconies.
+- 4x MSAA on real GPUs, with an automatic light profile on emulators and software GL.
 
-4. **Pro Free Fire Custom HUD & Camera**
-   - **Over-the-Shoulder 3rd-Person View (`TPP`)** with spring-arm wall-collision avoidance + instant **`TPP / FPP`** toggle.
-   - **Jump**, **Crouch**, **Auto-Sprint (`RUN`)**, **Scope (`ADS` / `4x Sniper`)**, **Left Claw Fire + Right Drag-Headshot Fire**, **Gloo Wall**, **Medkit**, **Reload (`R`)**, and **Minimap Radar**.
+### Audio
+44.1 kHz stereo OGG SFX through `SoundPool` (per-weapon gunshots, headshot ding, hits, reloads, grass/hard footsteps synced to the gait, Gloo, heal, Booyah). Enemy gunshots are spatialized. BGM plays through `MediaPlayer`.
 
-## Building (`16 GB RAM` Gradle Profile)
+### HUD
+- PNG icon buttons: Fire (claw layout, both sides), Scope 2x/4x, Jump, Crouch, Run, Gloo Wall, Medkit, Drive.
+- 3D weapon silhouettes on the weapon card.
+- Compass ribbon and Safe-Zone minimap.
+- Floating damage numbers (headshots shown in red), kill-streak banners (DOUBLE / TRIPLE / MEGA KILL) and a 4x AWM scope overlay.
+
+### Free Fire mechanics
+- 3 modes: **Classic BR** (72×72 m), **Clash TDM** (38×38 m, first to 20) and **Survival** waves (54×54 m).
+- Driveable vehicles, Lv.1–3 vest/helmet armor, curved Gloo Walls, TPP/FPP toggle and a shrinking safe zone.
+
+## Build
 
 ```bash
-gradle assembleDebug --no-daemon
+gradle assembleDebug --no-daemon   # AGP 7.4.2, compileSdk 34, minSdk 26, JDK 17
 ```
-Output APK: `build/outputs/apk/debug/GXDeadZone_FF-debug.apk`
+
+GitHub Actions (`.github/workflows/build-apk.yml`) builds the APK on every push to `main`.
+
+## Asset credits
+- Soldier: three.js examples (MIT).
+- Guns: Quaternius Ultimate Gun Pack (CC0).
+- Vehicles: Kenney Car Kit (CC0).
+- Props: CC0 low-poly packs.
