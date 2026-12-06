@@ -50,7 +50,17 @@ public final class IslandRenderer {
 
     // vegetation instancing
     private int[] instBroad, instPine, instRock, instPalm;
+    // v9: terrain-hugging road ribbons (built on the worker thread, uploaded only near the camera)
+    private volatile MeshBuilder.Mesh[] roadCpu;
+    private GxAssets.GpuMesh[] roadGpu;
     private int[] nBroad, nPine, nRock, nPalm;
+    // v9 Blender trees: 0 neem, 1 peepal, 2 banyan, 3 pine, 4 palm, 5 bush; [species][lod0, lod1, impostor]
+    static final String[] TREE_SP = {"neem", "peepal", "banyan", "pine", "palm", "bush"};
+    private final GxAssets.GpuMesh[][] treeMesh = new GxAssets.GpuMesh[6][3];
+    private boolean blenderTrees;
+    private int texTreeAtlas;
+    private int[][] instSp;   // [species][chunk]
+    private int[][] nSp;
     private GxAssets.GpuMesh palmMesh;   // v8 coconut palm
     public GxAssets.GpuMesh treeFull, pineFull, treeLow, pineLow, rockMesh;
 
@@ -65,7 +75,9 @@ public final class IslandRenderer {
     public static final float VEG_FAR_R_MAX = 1100f;
     /** v7 perf: vegetation distances follow the graphics preset (Smooth / Balanced / Ultra). */
     private float vegFar() { int q = gv.quality(); return gv.lowTier() ? 520f : (q <= 0 ? 420f : (q == 1 ? 680f : VEG_FAR_R_MAX)); }
-    private float fullTree() { int q = gv.quality(); return q <= 0 ? 70f : (q == 1 ? 105f : FULL_TREE_R_MAX); }
+    private float midTree() { return gv.lowTier() ? 170f : (gv.quality() <= 0 ? 200f : 300f); }
+    private float bushFar() { return gv.lowTier() ? 70f : (gv.quality() <= 0 ? 90f : 140f); }
+        private float fullTree() { int q = gv.quality(); return q <= 0 ? 70f : (q == 1 ? 105f : FULL_TREE_R_MAX); }
 
     public IslandRenderer(GameView gv) {
         this.gv = gv;
@@ -110,6 +122,21 @@ public final class IslandRenderer {
         buildRock(mb);
         rockMesh = GxAssets.fromMeshBuilder(mb.build());
         plane = GxAssets.fromMeshBuilder(buildPlane());
+        try {
+            boolean ok = true;
+            for (int i = 0; i < 6; i++) {
+                treeMesh[i][0] = GxAssets.loadStatic(ctx.getAssets(), "models/tree_" + TREE_SP[i] + "_l0.gxm");
+                treeMesh[i][1] = GxAssets.loadStatic(ctx.getAssets(), "models/tree_" + TREE_SP[i] + "_l1.gxm");
+                treeMesh[i][2] = GxAssets.loadStatic(ctx.getAssets(), "models/tree_" + TREE_SP[i] + "_imp.gxm");
+                ok &= treeMesh[i][0] != null && treeMesh[i][1] != null && treeMesh[i][2] != null;
+            }
+            boolean lo = gv.lowTier() || gv.ramGb() < 4.6f;
+            texTreeAtlas = GxAssets.loadTextureAlpha(ctx, lo ? "textures/tree_atlas_lo.png" : "textures/tree_atlas.png", 0);
+            blenderTrees = ok && texTreeAtlas != 0;
+        } catch (Throwable ex) {
+            blenderTrees = false;
+            CrashGuard.recovered("trees", ex);
+        }
         mb = new MeshBuilder();
         mb.addBox(0f, 0f, 0f, 0.12f, 2.6f, 0.12f, 0.25f, 0.25f, 0.27f);
         mb.addBox(0f, 0f, 0f, 2.6f, 0.12f, 0.12f, 0.25f, 0.25f, 0.27f);
@@ -137,6 +164,8 @@ public final class IslandRenderer {
         cMaxY = new float[NC];
         chunkMeshes = new GxAssets.GpuMesh[NC][];
         chunkRequested = new boolean[NC];
+        roadCpu = null;
+        roadGpu = new GxAssets.GpuMesh[NC];
         proxy = new GxAssets.GpuMesh[NC];
         for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
             int c = cz * C + cx;
@@ -159,6 +188,31 @@ public final class IslandRenderer {
             nRock[c] = d.cRocks[c].length / 4; instRock[c] = uploadInst(d.cRocks[c]);
             if (d.cTreesPalm != null) { nPalm[c] = d.cTreesPalm[c].length / 4; instPalm[c] = uploadInst(d.cTreesPalm[c]); }
         }
+        instSp = new int[6][NC]; nSp = new int[6][NC];
+        if (blenderTrees) {
+            for (int c = 0; c < NC; c++) {
+                FloatBagL[] bag = new FloatBagL[6];
+                for (int i = 0; i < 6; i++) bag[i] = new FloatBagL();
+                float[] b = d.cTreesBroad[c];
+                for (int i = 0; i + 3 < b.length; i += 4) {
+                    int h = hash(b[i], b[i + 2]);
+                    int sp = (h % 100) < 45 ? 0 : ((h % 100) < 80 ? 1 : 2);
+                    float sc = b[i + 3] * (sp == 2 ? 0.85f : 0.92f);
+                    bag[sp].add4(b[i], b[i + 1], b[i + 2], sc);
+                    addBush(bag[5], b[i], b[i + 2], h);
+                }
+                float[] pn = d.cTreesPine[c];
+                for (int i = 0; i + 3 < pn.length; i += 4) {
+                    bag[3].add4(pn[i], pn[i + 1], pn[i + 2], pn[i + 3] * 0.85f);
+                    if ((hash(pn[i], pn[i + 2]) & 1) == 0) addBush(bag[5], pn[i], pn[i + 2], hash(pn[i + 2], pn[i]));
+                }
+                if (d.cTreesPalm != null) {
+                    float[] pl = d.cTreesPalm[c];
+                    for (int i = 0; i + 3 < pl.length; i += 4) bag[4].add4(pl[i], pl[i + 1], pl[i + 2], pl[i + 3] * 0.95f);
+                }
+                for (int i = 0; i < 6; i++) { float[] arr = bag[i].arr(); nSp[i][c] = arr.length / 4; instSp[i][c] = uploadInst(arr); }
+            }
+        }
         running = true;
         worker = new Thread(new Runnable() {
             @Override public void run() { workerLoop(); }
@@ -178,12 +232,39 @@ public final class IslandRenderer {
             if (chunkVbo[c] != 0) GLES30.glDeleteBuffers(1, new int[]{chunkVbo[c]}, 0);
             freeChunk(c);
             if (proxy[c] != null) GLES30.glDeleteBuffers(1, new int[]{proxy[c].vbo}, 0);
+            if (roadGpu != null && roadGpu[c] != null) { GLES30.glDeleteBuffers(1, new int[]{roadGpu[c].vbo}, 0); roadGpu[c] = null; }
             int[] ib = {instBroad[c], instPine[c], instRock[c], instPalm[c]};
             for (int b : ib) if (b != 0) GLES30.glDeleteBuffers(1, new int[]{b}, 0);
+            if (instSp != null) for (int i = 0; i < 6; i++) if (instSp[i][c] != 0) { GLES30.glDeleteBuffers(1, new int[]{instSp[i][c]}, 0); instSp[i][c] = 0; }
         }
         ready.clear();
         requests.clear();
         map = null;
+    }
+
+    private static int hash(float x, float z) {
+        int h = Float.floatToIntBits(x * 12.9898f) * 73856093 ^ Float.floatToIntBits(z * 78.233f) * 19349663;
+        h ^= (h >>> 13); h *= 0x5bd1e995; h ^= (h >>> 15);
+        return h & 0x7fffffff;
+    }
+
+    /** One undergrowth bush 3-6 m from a tree, on dry land and off roads (visual only, no collision). */
+    private void addBush(FloatBagL bag, float x, float z, int h) {
+        float a = (h % 628) * 0.01f, r = 3f + ((h >>> 10) % 30) * 0.1f;
+        float bx = x + (float) Math.cos(a) * r, bz = z + (float) Math.sin(a) * r;
+        float y = t.height(bx, bz);
+        if (y < 1.2f) return;
+        if (map.big != null && BigMap.nearRoad(map.big, bx, bz, 2.5f)) return;
+        bag.add4(bx, y - 0.05f, bz, 0.75f + ((h >>> 5) % 50) * 0.01f);
+    }
+
+    private static final class FloatBagL {
+        float[] a = new float[64]; int n;
+        void add4(float x, float y, float z, float w) {
+            if (n + 4 > a.length) a = java.util.Arrays.copyOf(a, a.length * 2);
+            a[n++] = x; a[n++] = y; a[n++] = z; a[n++] = w;
+        }
+        float[] arr() { return java.util.Arrays.copyOf(a, n); }
     }
 
     private int uploadInst(float[] a) {
@@ -199,6 +280,12 @@ public final class IslandRenderer {
     }
 
     private void workerLoop() {
+        try {
+            Level.MapDef m0 = map;
+            if (m0 != null && m0.big != null) roadCpu = RoadMeshes.build(m0);
+        } catch (Throwable ex) {
+            CrashGuard.recovered("roads", ex);
+        }
         while (running) {
             Integer c = requests.poll();
             if (c == null) {
@@ -241,10 +328,15 @@ public final class IslandRenderer {
             for (int i = 0; i < ms.length; i++) g[i] = ms[i] != null ? GxAssets.fromMeshBuilder(ms[i]) : null;
             chunkMeshes[c] = g;
         }
-        int rebuilt = 0;
+        int rebuilt = 0, roadUp = 0;
+        MeshBuilder.Mesh[] rc = roadCpu;
         for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
             int c = cz * C + cx;
             float dist = rectDist(camX, camZ, cx * cs, cz * cs, (cx + 1) * cs, (cz + 1) * cs);
+            if (rc != null && rc[c] != null) {
+                if (roadGpu[c] == null && dist < ROAD_R && roadUp < 1) { roadGpu[c] = GxAssets.fromMeshBuilder(rc[c]); roadUp++; }
+                else if (roadGpu[c] != null && dist > ROAD_R + 140f) { GLES30.glDeleteBuffers(1, new int[]{roadGpu[c].vbo}, 0); roadGpu[c] = null; }
+            }
             int lod = dist < 140f ? 0 : (dist < 420f ? 1 : (dist < 900f ? 2 : 3));
             if (chunkLod[c] < 0) lod = Math.max(lod, chunkVbo[c] == 0 && rebuilt > 40 ? 3 : lod);
             if (lod != chunkLod[c] && (rebuilt < 3 || chunkLod[c] < 0)) {
@@ -354,6 +446,26 @@ public final class IslandRenderer {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
     }
 
+    static final float ROAD_R = 380f;
+
+    /** v9: asphalt road ribbons (main pass only), pulled toward the camera with polygon offset. */
+    public void drawRoads(float[] vp, float camX, float camZ) {
+        if (map == null || gv.isShadowPass() || roadGpu == null) return;
+        float cs = t.chunkSize;
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL);
+        GLES30.glPolygonOffset(-1.5f, -6f);
+        for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
+            int c = cz * C + cx;
+            if (roadGpu[c] == null) continue;
+            float x0 = cx * cs, z0 = cz * cs, x1 = x0 + cs, z1 = z0 + cs;
+            if (rectDist(camX, camZ, x0, z0, x1, z1) > ROAD_R) continue;
+            if (!visible(vp, x0, cMinY[c], z0, x1, cMaxY[c], z1)) continue;
+            gv.drawStaticPublic(roadGpu[c], gv.worldTex(10), GameView.IDENTITY, 1f, 1f, 1f, 1f, 0f, 0.10f, 0f, 0);
+        }
+        GLES30.glPolygonOffset(0f, 0f);
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL);
+    }
+
     /** Buildings: detailed chunks near, proxies far. In the shadow pass only chunks near the light focus. */
     public void drawBuildings(float[] vp, float camX, float camZ, float focusX, float focusZ, float shadowHalf) {
         if (map == null) return;
@@ -404,20 +516,40 @@ public final class IslandRenderer {
                 if (!visible(vp, x0, cMinY[c], z0, x1, cMaxY[c] + 14f, z1)) continue;
             }
             boolean full = dist < fullTreeNow;
-            if (nBroad[c] > 0) drawInstanced(full ? treeFull : treeLow, instBroad[c], nBroad[c], 3, 0.08f);
-            if (nPine[c] > 0) drawInstanced(full ? pineFull : pineLow, instPine[c], nPine[c], 3, 0.06f);
-            if (nPalm[c] > 0) drawInstanced(palmMesh, instPalm[c], nPalm[c], 3, 0.07f);
+            if (blenderTrees) {
+                // LOD0 near, LOD1 mid, 4-tri impostor far; shadows always use LOD1 (leafy but cheap)
+                int lod = sp ? 1 : (full ? 0 : (dist < midTree() ? 1 : 2));
+                for (int i = 0; i < 5; i++) {
+                    if (nSp[i][c] > 0) drawInstanced(treeMesh[i][lod], instSp[i][c], nSp[i][c], 5, 0.05f, texTreeAtlas);
+                }
+                if (nSp[5][c] > 0 && dist < (sp ? 40f : bushFar())) drawInstanced(treeMesh[5][dist < fullTreeNow * 0.6f ? 0 : 1], instSp[5][c], nSp[5][c], 5, 0.04f, texTreeAtlas);
+            } else {
+                if (nBroad[c] > 0) drawInstanced(full ? treeFull : treeLow, instBroad[c], nBroad[c], 3, 0.08f);
+                if (nPine[c] > 0) drawInstanced(full ? pineFull : pineLow, instPine[c], nPine[c], 3, 0.06f);
+                if (nPalm[c] > 0) drawInstanced(palmMesh, instPalm[c], nPalm[c], 3, 0.07f);
+            }
             if (nRock[c] > 0 && (sp || dist < 600f)) drawInstanced(rockMesh, instRock[c], nRock[c], 0, 0.1f);
         }
     }
 
     private void drawInstanced(GxAssets.GpuMesh m, int instVbo, int count, int mode, float spec) {
+        drawInstanced(m, instVbo, count, mode, spec, 0);
+    }
+
+    private void drawInstanced(GxAssets.GpuMesh m, int instVbo, int count, int mode, float spec, int tex) {
         if (m == null || instVbo == 0) return;
         boolean sp = gv.isShadowPass();
+        boolean alphaTest = tex != 0;
         if (sp) {
             GLES30.glUseProgram(gv.progDepthStaticId());
             GLES30.glUniform1i(gv.depthInstLoc(), 1);
             GLES30.glUniformMatrix4fv(gv.depthLightVPLoc(), 1, false, gv.lightVPMat(), 0);
+            if (gv.depthAlphaLoc() >= 0) GLES30.glUniform1i(gv.depthAlphaLoc(), alphaTest ? 1 : 0);
+            if (alphaTest) {
+                if (gv.depthTexLoc() >= 0) GLES30.glUniform1i(gv.depthTexLoc(), 0);
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex);
+            }
         } else {
             int[] u = gv.staticUniforms();
             GLES30.glUseProgram(gv.progStaticId());
@@ -428,7 +560,8 @@ public final class IslandRenderer {
             GLES30.glUniform1f(u[GameView.U_SPEC], spec);
             GLES30.glUniform1f(u[GameView.U_RIM], 0.12f);
             GLES30.glUniform1i(u[GameView.U_MODE], mode);
-            bindTex(0, gv.texWhiteId());
+            GLES30.glUniform1f(u[GameView.U_NRMON], 0f);
+            bindTex(0, alphaTest ? tex : gv.texWhiteId());
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, m.vbo);
         GLES30.glEnableVertexAttribArray(0);
@@ -440,6 +573,10 @@ public final class IslandRenderer {
             GLES30.glVertexAttribPointer(3, 2, GLES30.GL_FLOAT, false, 44, 36);
         } else {
             for (int i = 1; i < 4; i++) GLES30.glDisableVertexAttribArray(i);
+            if (alphaTest) {
+                GLES30.glEnableVertexAttribArray(3);
+                GLES30.glVertexAttribPointer(3, 2, GLES30.GL_FLOAT, false, 44, 36);
+            }
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instVbo);
         GLES30.glEnableVertexAttribArray(4);
@@ -448,6 +585,10 @@ public final class IslandRenderer {
         GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLES, 0, m.vertexCount, count);
         GLES30.glVertexAttribDivisor(4, 0);
         GLES30.glDisableVertexAttribArray(4);
+        if (sp && alphaTest) {
+            GLES30.glDisableVertexAttribArray(3);
+            if (gv.depthAlphaLoc() >= 0) GLES30.glUniform1i(gv.depthAlphaLoc(), 0);
+        }
         if (sp) GLES30.glUniform1i(gv.depthInstLoc(), 0);
         else GLES30.glUniform1i(gv.staticUniforms()[GameView.U_INST], 0);
     }

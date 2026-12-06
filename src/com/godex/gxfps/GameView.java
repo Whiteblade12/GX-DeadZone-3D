@@ -47,6 +47,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private int progStatic, progSkin, progDepthStatic, progDepthSkin, progSky;
     private final int[] uS = new int[28];   // static program uniforms
     private final int[] uK = new int[28];   // skinned program uniforms
+    private int uDSAlpha = -1, uDSTex = -1;
     private int uDSLightVP, uDSModel, uDSInst, uDKLightVP, uDKModel, uDKBones;
     private int uSkyInvVP, uSkyCam, uSkySun, uSkyTime;
     static final int U_VP = 0, U_MODEL = 1, U_LIGHTVP = 2, U_TIME = 3, U_MODE = 4, U_TEX = 5, U_SHADOW = 6,
@@ -92,6 +93,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     int progDepthStaticId() { return progDepthStatic; }
     int[] staticUniforms() { return uS; }
     int depthInstLoc() { return uDSInst; }
+    int depthAlphaLoc() { return uDSAlpha; }
+    int depthTexLoc() { return uDSTex; }
     int depthLightVPLoc() { return uDSLightVP; }
     float[] lightVPMat() { return lightVP; }
     int worldTex(int t) { return texIds[t]; }
@@ -118,6 +121,12 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     // Assets
     private GxAssets.SkinnedMesh soldier;
+    // v9: realistic Blender/MPFB Indian soldier humans (LOD0 ~13k tris, LOD1 ~3.8k tris), all on the soldier rig
+    static final String[] HUMAN_IDS = {"para_sf", "sikh_jawan", "black_cat", "desert_cmdo", "female_cmdo", "crpf_jawan"};
+    private final GxAssets.SkinnedMesh[] hum = new GxAssets.SkinnedMesh[6], humLod = new GxAssets.SkinnedMesh[6];
+    private final int[] humTex = new int[6];
+    private int drawHuman = -1, humanCounter = 0;
+    private boolean drawLod = false;
     private GxAssets.AnimSet anims;
     private final GxAssets.GpuMesh[] guns = new GxAssets.GpuMesh[5];
     private GxAssets.GpuMesh jeep, pickup, wheel, palm, oak, crate;
@@ -233,7 +242,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
         progStatic = Shaders.link(Shaders.STATIC_VS, Shaders.LIT_FS);
         progSkin = Shaders.link(Shaders.SKIN_VS, Shaders.LIT_FS);
-        progDepthStatic = Shaders.link(Shaders.DEPTH_STATIC_VS, Shaders.DEPTH_FS);
+        progDepthStatic = Shaders.link(Shaders.DEPTH_STATIC_VS, Shaders.DEPTH_ALPHA_FS);
         progDepthSkin = Shaders.link(Shaders.DEPTH_SKIN_VS, Shaders.DEPTH_FS);
         progSky = Shaders.link(Shaders.SKY_VS, Shaders.SKY_FS);
         fetchUniforms(progStatic, uS);
@@ -241,6 +250,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         uDSLightVP = GLES30.glGetUniformLocation(progDepthStatic, "uLightVP");
         uDSModel = GLES30.glGetUniformLocation(progDepthStatic, "uModel");
         uDSInst = GLES30.glGetUniformLocation(progDepthStatic, "uInst");
+        uDSAlpha = GLES30.glGetUniformLocation(progDepthStatic, "uAlphaTest");
+        uDSTex = GLES30.glGetUniformLocation(progDepthStatic, "uTex");
         uDKLightVP = GLES30.glGetUniformLocation(progDepthSkin, "uLightVP");
         uDKModel = GLES30.glGetUniformLocation(progDepthSkin, "uModel");
         uDKBones = GLES30.glGetUniformLocation(progDepthSkin, "uBones");
@@ -273,6 +284,14 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         // ---- 3D models ----
         android.content.res.AssetManager am = ctx.getAssets();
         soldier = GxAssets.loadSkinned(am, "models/soldier.gxm");
+        boolean smallRam = LOW_TIER || ramGb() < 4.6f;
+        for (int h = 0; h < HUMAN_IDS.length; h++) {
+            try {
+                hum[h] = GxAssets.loadSkinned(am, "models/hum_" + HUMAN_IDS[h] + ".gxm");
+                humLod[h] = GxAssets.loadSkinned(am, "models/hum_" + HUMAN_IDS[h] + "_lod1.gxm");
+                humTex[h] = GxAssets.loadTextureScaled(ctx, "textures/hum_" + HUMAN_IDS[h] + (smallRam ? "_lo.jpg" : ".jpg"), 1, texWhite);
+            } catch (Throwable t) { hum[h] = null; humLod[h] = null; }
+        }
         anims = GxAssets.loadAnims(am, "models/soldier_anims.gxa");
         for (int w = 0; w < 5; w++) {
             guns[w] = GxAssets.loadStatic(am, "models/gun_" + w + ".gxm");
@@ -780,8 +799,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
         if (inLobby) {
             drawVehicle(0, gs.map.playerX + 2.1f, 0f, gs.map.playerZ + 3.4f, -0.58f, 0f, 0.25f);
+            drawHuman = gs.playerHuman;
             drawSoldier(0, gs.map.playerX - 0.15f, 0f, gs.map.playerZ - 0.2f, (float) Math.PI + 0.22f,
                     0.02f, 0f, false, 0f, true, gs.clock * 1.4f, GameState.W_SCAR, 0f, false, false, 0f, 0.0f);
+            drawHuman = -1;
             return;
         }
 
@@ -815,9 +836,11 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             poseAir = gs.airPhase;
             boolean swim = gs.swimming;
             float bodyYaw = (gs.tppBlend > 0.5f) ? gs.bodyYaw : gs.yaw;
+            drawHuman = gs.playerHuman;
             drawSoldier(0, gs.posX, gs.posY - (swim ? 0.95f : 0f), gs.posZ, bodyYaw, gs.airPhase != GameState.AIR_NONE ? 0f : gs.pitch,
                     gs.playerSpeedBlend, gs.isSprinting, gs.crouchBlend, gs.onGround || swim, gs.playerAnimPhase,
                     gs.currentWeapon, gs.weaponRecoil, gs.muzzleTimer > 0f, false, 0f, ads);
+            drawHuman = -1;
             if (gs.airPhase == GameState.AIR_CHUTE && gs.br != null) drawChuteAt(gs.posX, gs.posY, gs.posZ, gs.bodyYaw, gs.br.chuteBlend, gs.chuteSkin);
             poseProne = 0f;
             poseAir = 0;
@@ -836,9 +859,12 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             int skin = 1 + (e.type % 3);
             float ads = Math.max(0f, Math.min(1f, 1f - e.speedBlend * 2.2f)) * 0.9f;
             if (e.muzzleFlash > 0f) ads = Math.max(ads, 0.75f);
+            if (e.human < 0) e.human = (humanCounter++ * 5 + e.type) % HUMAN_IDS.length;
+            drawHuman = e.human;
             drawSoldier(skin, e.x, e.visualY, e.z, e.yaw, e.aimPitch, e.speedBlend, e.speedBlend > 0.8f,
                     e.crouchBlend, true, e.animPhase, e.weaponType, e.recoilKick, e.muzzleFlash > 0f,
                     e.hurtFlash > 0f, e.alive ? 0f : Math.max(0.001f, e.deathAnim), ads);
+            drawHuman = -1;
             if (e.airPhase == GameState.AIR_CHUTE) drawChuteAt(e.x, e.visualY, e.z, e.yaw, 1f, (i * 7 + 3) % IslandRenderer.CHUTE_SKINS);
             poseAir = 0;
         }
@@ -885,6 +911,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (!shadowPass) {
             bindLitProgram(progStatic, uS);
             island.drawTerrain(vpMat, camPos[0], camPos[2]);
+            island.drawRoads(vpMat, camPos[0], camPos[2]);
         }
         island.drawBuildings(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
         island.drawVegetation(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
@@ -920,8 +947,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             }
         }
         float idle = gs.clock * 1.4f;
+        drawHuman = gs.playerHuman;
         drawSoldier(0, 0f, 0f, 0f, (float) Math.PI + gs.lobbySpin, 0.02f, 0f, false, 0f, true, idle,
                 gs.lobbyWeapon, 0f, false, false, 0f, 0f);
+        drawHuman = -1;
         Matrix.setIdentityM(modelMat, 0);
     }
 
@@ -1368,6 +1397,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
         float tr = hurt ? 1.55f : 1f, tg = hurt ? 0.62f : 1f, tb = hurt ? 0.62f : 1f;
         if (statueR > 0f) { tr = statueR; tg = statueG; tb = statueB; }
+        drawLod = shadowPass || dist2(x, z, camPos[0], camPos[2]) > (LOW_TIER ? 12f * 12f : 16f * 16f);
         drawSkinned(charRoot, charTex[Math.max(0, Math.min(3, skin))], tr, tg, tb);
 
         // Weapon locked to skeleton socket (hidden while skydiving / under canopy)
@@ -1564,8 +1594,13 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     }
 
     private void drawSkinned(float[] model, int tex, float r, float g, float b) {
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, soldier.vbo);
-        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, soldier.ibo);
+        GxAssets.SkinnedMesh sm = soldier;
+        if (drawHuman >= 0 && drawHuman < hum.length && hum[drawHuman] != null && statueR <= 0f) {
+            sm = (drawLod && humLod[drawHuman] != null) ? humLod[drawHuman] : hum[drawHuman];
+            tex = humTex[drawHuman];
+        }
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, sm.vbo);
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, sm.ibo);
         if (shadowPass) {
             GLES30.glUseProgram(progDepthSkin);
             GLES30.glUniformMatrix4fv(uDKLightVP, 1, false, lightVP, 0);
@@ -1596,7 +1631,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, 64, 32);
             GLES30.glVertexAttribPointer(4, 4, GLES30.GL_FLOAT, false, 64, 48);
         }
-        GLES30.glDrawElements(GLES30.GL_TRIANGLES, soldier.indexCount, GLES30.GL_UNSIGNED_SHORT, 0);
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, sm.indexCount, GLES30.GL_UNSIGNED_SHORT, 0);
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0);
         GLES30.glDisableVertexAttribArray(4);
         if (!shadowPass) bindLitProgram(progStatic, uS);

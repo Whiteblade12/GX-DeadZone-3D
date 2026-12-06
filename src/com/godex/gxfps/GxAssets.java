@@ -216,6 +216,41 @@ public final class GxAssets {
         return ids[0];
     }
 
+    /** v9: RGBA texture with straight (non-premultiplied) alpha for alpha-tested foliage atlases. */
+    public static int loadTextureAlpha(Context ctx, String path, int fallbackTex) {
+        InputStream in = null;
+        Bitmap bmp = null;
+        try {
+            in = ctx.getAssets().open(path);
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            o.inScaled = false;
+            o.inPremultiplied = false;
+            bmp = BitmapFactory.decodeStream(in, null, o);
+        } catch (Throwable t) {
+            bmp = null;
+        } finally {
+            if (in != null) { try { in.close(); } catch (Throwable ignored) {} }
+        }
+        if (bmp == null) return fallbackTex;
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        java.nio.ByteBuffer px = java.nio.ByteBuffer.allocateDirect(w * h * 4).order(java.nio.ByteOrder.nativeOrder());
+        bmp.copyPixelsToBuffer(px);          // ARGB_8888 memory layout is R,G,B,A bytes
+        px.position(0);
+        bmp.recycle();
+        int[] ids = new int[1];
+        GLES20.glGenTextures(1, ids, 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0]);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT);
+        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+        return ids[0];
+    }
+
     /** Large map textures: optional power-of-two downsample, RGB_565 to halve GPU memory, CLAMP wrap. */
     public static int loadTextureScaled(Context ctx, String path, int sample, int fallbackTex) {
         InputStream in = null;

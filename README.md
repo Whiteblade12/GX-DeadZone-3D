@@ -1,4 +1,4 @@
-# Bharat Battle Royale by GX Studio (v8.1)
+# Bharat Battle Royale by GX Studio (v9.0)
 
 A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by **GX Studio**, inspired by Free Fire and BGMI.
 
@@ -20,6 +20,48 @@ A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by
 | ![charminar](screenshots/v8_11_charminar.jpg) | ![sou](screenshots/v8_12_statue_of_unity.jpg) |
 
 <p align="center"><img src="art/app_icon_512.png" width="160" alt="Bharat Battle Royale app icon"/></p>
+
+## What's new in v9.0: Blender characters, real trees and roads, no getting stuck
+
+| Forest of Blender trees, with leafy shadows | New 3D roads with lane markings |
+|---|---|
+| ![forest](screenshots/v9_01_forest_blender_trees.jpg) | ![roads](screenshots/v9_02_new_roads.jpg) |
+| **New realistic soldier in the lobby** | **Tree LOD0 (top) and LOD1 (bottom), rendered in Blender** |
+| ![lobby](screenshots/v9_03_lobby_new_soldier.jpg) | ![trees](screenshots/v9_04_blender_trees_lods.jpg) |
+
+### Six new realistic soldiers made in Blender
+- New human characters built in **Blender 4.2 + MPFB 2 (MakeHuman, CC0)** and re-rigged onto the game's existing animations. They replace the single old soldier everywhere: player, lobby and all 99 bots.
+  - **Para SF** in woodland camo, with helmet, plate carrier and backpack.
+  - **Sikh Jawan** with turban and beard, in olive.
+  - **NSG Black Cat** in all black, with helmet.
+  - **Desert Commando** in desert camo, with helmet and shemagh.
+  - **Woman Para Commando** in woodland camo, with the maroon para beret.
+  - **CRPF Jawan** in khaki, with beret and moustache.
+- Each character has a 12k-triangle near model and a 3.8k-triangle far model. The far model is used beyond 16 m (12 m on low-end phones) and for shadows.
+- Low-RAM phones (under about 4.6 GB) load 512 px character textures instead of 1024 px.
+
+### Detailed trees and bushes (also made in Blender)
+- **Six species:** neem, peepal, banyan (with hanging aerial roots), chir pine, coconut palm and undergrowth bushes.
+- **Built like real trees:** branching bark trunks with alpha-tested leaf cards, and they cast leafy shadows.
+- **Three detail levels:** full detail up close, about a quarter of the triangles at mid range, and a 4-triangle impostor in the distance. Shadows always use the cheap mid-range version.
+- **New foliage shader:** branch sway, leaf flutter, and sunlight shining through the leaves.
+- About 2,000 bushes are scattered around trees, kept off roads. They are visual only, so they never block you.
+
+### Roads fixed
+- Roads used to be only paint on the blurry map texture, so they looked broken.
+- Every highway, state road and town street is now a real 3D asphalt surface that follows the ground.
+  - Highways and state roads get gravel shoulders and white edge lines.
+  - Highways have a yellow dashed centre line; state roads have a white one.
+- Roads are streamed in per area, so they cost almost nothing far away.
+
+### No more getting stuck or walking into rocks
+- **Rocks:** colliders now match the rock models, and you can walk up and over boulders instead of clipping into them.
+- **Player:** you slide around corners. If you are ever inside something, you are freed automatically, and if you can't move in any direction for 2 seconds you are moved to the nearest free spot.
+- **Bots:** they detect when they are stuck and walk around the obstacle.
+- **Vehicles:** getting out always puts you in a free spot.
+
+### Budget phones (4 GB RAM or less)
+- Smaller textures for trees and characters, cheaper shadows and shorter tree and bush draw distances on low-end devices.
 
 ## What's new in v8.1: stability and app icon
 

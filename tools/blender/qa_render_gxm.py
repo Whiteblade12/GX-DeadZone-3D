@@ -1,0 +1,82 @@
+# Render a .gxm skinned with soldier_anims.gxa frames (exact in-game skinning math) for visual QA.
+#   blender -b --python qa_render_gxm.py -- <assets_dir> <char_id> <out_png> [clip:frame ...]
+import bpy, sys, struct, os, math
+import numpy as np
+from mathutils import Vector
+
+a = sys.argv[sys.argv.index("--") + 1:]
+assets, cid, outp = a[0], a[1], a[2]
+poses = [tuple(map(int, p.split(":"))) for p in a[3:]] or [(-1, 0), (0, 5), (1, 8), (16, 6)]
+
+def load_gxm(p):
+    b = open(p, "rb").read(); mg, nv, ni = struct.unpack_from("<III", b, 0)
+    v = np.frombuffer(b, "<f4", nv * 16, 12).reshape(nv, 16)
+    i = np.frombuffer(b, "<u2", ni, 12 + nv * 64).reshape(-1, 3)
+    return v, i
+
+def load_gxa(p):
+    b = open(p, "rb").read(); mg, nc, nf, nb = struct.unpack_from("<IIII", b, 0)
+    bones = np.frombuffer(b, "<f4", nc * nf * nb * 12, 16).reshape(nc, nf, nb, 3, 4)
+    gun = np.frombuffer(b, "<f4", nc * nf * 16, 16 + nc * nf * nb * 48).reshape(nc, nf, 4, 4)
+    return bones, gun
+
+V, I = load_gxm(f"{assets}/models/hum_{cid}.gxm") if cid != "soldier" else load_gxm(f"{assets}/models/soldier.gxm")
+BN, GN = load_gxa(f"{assets}/models/soldier_anims.gxa")
+tex = f"{assets}/textures/hum_{cid}.jpg" if cid != "soldier" else f"{assets}/textures/char_0.jpg"
+
+for o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)
+sc = bpy.context.scene; sc.render.engine = "CYCLES"; sc.cycles.samples = 24; sc.cycles.device = "CPU"
+sc.render.resolution_x = 420; sc.render.resolution_y = 760; sc.render.film_transparent = False
+w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True
+w.node_tree.nodes["Background"].inputs[0].default_value = (0.55, 0.62, 0.7, 1); w.node_tree.nodes["Background"].inputs[1].default_value = 0.7
+mat = bpy.data.materials.new("m"); mat.use_nodes = True
+tn = mat.node_tree.nodes.new("ShaderNodeTexImage"); tn.image = bpy.data.images.load(tex)
+mat.node_tree.links.new(tn.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.75
+gm = bpy.data.materials.new("gun"); gm.diffuse_color = (0.05, 0.05, 0.05, 1)
+gm.use_nodes = True; gm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.04, 0.04, 0.045, 1)
+
+def to_b(p): return [(x, -z, y) for x, y, z in p]
+
+xoff = 0.0
+for (c, f) in poses:
+    P = V[:, :3].astype(np.float64)
+    if c >= 0:
+        M = BN[c, f].astype(np.float64)
+        jn = V[:, 8:12].astype(int); wt = V[:, 12:16].astype(np.float64)
+        out = np.zeros_like(P)
+        for k in range(4):
+            Mk = M[jn[:, k]]
+            out += wt[:, k:k + 1] * (np.einsum("vij,vj->vi", Mk[:, :, :3], P) + Mk[:, :, 3])
+        P = out
+    me = bpy.data.meshes.new("c"); me.from_pydata(to_b(P + np.array([xoff, 0, 0])), [], I.tolist())
+    uv = me.uv_layers.new(name="UVMap")
+    lu = V[I.reshape(-1), 6:8].copy(); lu[:, 1] = 1.0 - lu[:, 1]
+    uv.data.foreach_set("uv", lu.ravel())
+    for p in me.polygons: p.use_smooth = True
+    ob = bpy.data.objects.new("c", me); sc.collection.objects.link(ob); me.materials.append(mat)
+    if c >= 0:   # rifle stick at the baked gun socket
+        G = GN[c, f].T.astype(np.float64)
+        bpy.ops.mesh.primitive_cube_add(size=1)
+        gun = bpy.context.active_object
+        gun.scale = (0.03, 0.07, 0.36)  # local: x right, y up, z forward (0.72 m long)
+        base = G[:3, 3] + G[:3, 2] * 0.30 + np.array([xoff, 0, 0])
+        from mathutils import Matrix
+        Rg = Matrix([[G[0, 0], G[0, 1], G[0, 2]], [G[1, 0], G[1, 1], G[1, 2]], [G[2, 0], G[2, 1], G[2, 2]]])
+        C = Matrix(((1, 0, 0), (0, 0, -1), (0, 1, 0)))
+        gun.matrix_world = (C @ Rg).to_4x4() @ Matrix.Diagonal((0.03, 0.07, 0.72, 1.0))
+        gun.location = Vector(to_b([base])[0]); gun.data.materials.append(gm)
+    xoff += 1.15
+
+n = len(poses)
+sc.render.resolution_x = 340 * n
+cam = bpy.data.cameras.new("cam"); cam.type = "ORTHO"; cam.ortho_scale = max(2.3, 1.2 * n)
+co = bpy.data.objects.new("cam", cam); sc.collection.objects.link(co); sc.camera = co
+cx = (n - 1) * 1.15 / 2
+co.location = (cx + 2.0, -6.0, 0.92); co.rotation_euler = (math.radians(90), 0, math.radians(20))
+sc.render.resolution_y = int(sc.render.resolution_x / max(1.0, cam.ortho_scale / 2.0) * 1.0) if n > 1 else 760
+sc.render.resolution_y = int(340 * n * 2.05 / cam.ortho_scale)
+l = bpy.data.lights.new("sun", "SUN"); l.energy = 3.5; lo = bpy.data.objects.new("sun", l); sc.collection.objects.link(lo)
+lo.rotation_euler = (math.radians(50), math.radians(10), math.radians(30))
+sc.render.filepath = outp; bpy.ops.render.render(write_still=True)
+print("RENDERED", outp)

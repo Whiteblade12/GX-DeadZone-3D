@@ -163,7 +163,7 @@ public final class BigMap {
         for (int i = 0; i < rk.length(); i++) {
             JSONArray a = rk.getJSONArray(i);
             float x = (float) a.getDouble(0), z = (float) a.getDouble(1), s = (float) a.getDouble(2);
-            Level.EnvProp p = new Level.EnvProp(1, x, t.height(x, z) - 0.25f * s, z, 0.75f * s);
+            Level.EnvProp p = new Level.EnvProp(1, x, t.height(x, z) - 0.25f * s, z, GameState.ROCK_R * s);   // v9: matches the visual boulder
             p.kind = i & 3;
             p.scale = s;
             m.props.add(p);
@@ -612,6 +612,9 @@ public final class BigMap {
         float a = t.height(x + r, z), b = t.height(x - r, z), c = t.height(x, z + r), e = t.height(x, z - r);
         return Math.abs(a - b) < maxDelta && Math.abs(c - e) < maxDelta && Math.min(Math.min(a, b), Math.min(c, e)) > 0.3f;
     }
+
+    /** v9: public road proximity test (renderer keeps bushes off the asphalt). */
+    public static boolean nearRoad(Data d, float x, float z, float pad) { return onRoad(d, x, z, pad); }
 
     private static boolean onRoad(Data d, float x, float z, float pad) {
         for (float[] r : d.roads) {

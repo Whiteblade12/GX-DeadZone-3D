@@ -42,7 +42,10 @@ public class GameState {
     public static final float[] RELOAD_DUR = {0.85f, 1.25f, 1.05f, 1.15f, 1.45f};
     public static final float[] SCOPE_FOV  = {50f,   52f,   46f,   36f,   17f}; // 17 deg = 4x Sniper!
 
+    public int playerHuman = 0;       // v9: player's MPFB character (0..5)
     public static class Enemy {
+        public float overT, stuckT, detourT, detourA;   // v9 anti-stuck state
+        public int human = -1;         // v9: which Blender/MPFB human model (assigned lazily by the renderer)
         public float aiAcc;            // v7: accumulated dt for throttled far AI
         public int type;              // 0=Rusher(MP40), 1=Striker(SCAR), 2=Breacher(M1887), 3=Elite(SCAR/AWM)
         public int weaponType;        // 1..4 real 3D firearm held in both hands!
@@ -814,6 +817,11 @@ public class GameState {
             posY = computeSupportY(posX, v.y + 0.6f, posZ, true);
             velX = velY = velZ = 0f;
             drivingVehicle = null;
+            // v9: never drop the player inside a wall / rock / tree / the vehicle itself
+            if (findFreeSpot(posX, posY, posZ, 0.34f, 1.68f, null, 5.0f, freeTmp)) {
+                posX = freeTmp[0]; posZ = freeTmp[1];
+                posY = Math.max(groundY(posX, posZ), computeSupportY(posX, posY + 0.3f, posZ, true));
+            }
             sound.playPickup();
             showBanner("EXITED VEHICLE");
         } else if (nearbyVehicle != null) {
@@ -1075,12 +1083,59 @@ public class GameState {
         // Horizontal slide-collision (with slide-along on the free axis)
         float radius = proning ? 0.30f : 0.34f;
         float charH = proning ? 0.55f : (crouching ? 1.12f : 1.68f);
+        // v9 anti-stuck: if we already overlap something (spawn, vehicle exit, gloo wall, bot, prop) let the
+        // player move out freely for a moment, then push out to the nearest free spot.
+        boolean overlapping = collides3D(posX, posY, posZ, radius, charH, null);
+        float px0 = posX, pz0 = posZ;
         float nx = posX + velX * dt;
-        if (!collides3D(nx, posY, posZ, radius, charH, null)) posX = nx;
-        else velX *= -0.05f;
+        boolean bx = !overlapping && collides3D(nx, posY, posZ, radius, charH, null);
+        if (!bx) posX = nx;
         float nz = posZ + velZ * dt;
-        if (!collides3D(posX, posY, nz, radius, charH, null)) posZ = nz;
-        else velZ *= -0.05f;
+        boolean bz = !overlapping && collides3D(posX, posY, nz, radius, charH, null);
+        if (!bz) posZ = nz;
+        if (bx && bz) {
+            // blocked on both axes (corner / round tree or rock): slide around it with whisker probes
+            float sp = (float) Math.sqrt(velX * velX + velZ * velZ);
+            if (sp > 0.6f) {
+                float base = (float) Math.atan2(velX, velZ);
+                for (int k = 0; k < SLIDE_ANG.length; k++) {
+                    float a = base + SLIDE_ANG[k];
+                    float sx = posX + (float) Math.sin(a) * sp * 0.8f * dt, sz = posZ + (float) Math.cos(a) * sp * 0.8f * dt;
+                    if (!collides3D(sx, posY, sz, radius, charH, null)) { posX = sx; posZ = sz; break; }
+                }
+            }
+        }
+        if (bx) velX *= -0.05f;
+        if (bz) velZ *= -0.05f;
+        if (overlapping) {
+            overlapT += dt;
+            if (overlapT > 0.25f && findFreeSpot(posX, posY, posZ, radius, charH, null, 4.0f, freeTmp)) {
+                posX = freeTmp[0]; posZ = freeTmp[1];
+                posY = Math.max(posY, computeSupportY(posX, posY + 0.3f, posZ, true));
+                overlapT = 0f;
+            }
+        } else {
+            overlapT = 0f;
+        }
+        // v9: wedged with input held but no progress for 2 s and every direction blocked -> relocate
+        float moved = Math.abs(posX - px0) + Math.abs(posZ - pz0);
+        if (horizSpeed > 1.0f && moved < 0.002f) {
+            noProgressT += dt;
+            if (noProgressT > 2.0f) {
+                noProgressT = 0f;
+                boolean anyFree = false;
+                for (int k = 0; k < 8 && !anyFree; k++) {
+                    double a = k * Math.PI / 4;
+                    anyFree = !collides3D(posX + (float) Math.sin(a) * 0.35f, posY, posZ + (float) Math.cos(a) * 0.35f, radius, charH, null);
+                }
+                if (!anyFree && findFreeSpot(posX, posY, posZ, radius, charH, null, 5.0f, freeTmp)) {
+                    posX = freeTmp[0]; posZ = freeTmp[1];
+                    posY = Math.max(posY, computeSupportY(posX, posY + 0.3f, posZ, true));
+                }
+            }
+        } else {
+            noProgressT = 0f;
+        }
 
         // Vertical
         if (swimming) {
@@ -1113,6 +1168,44 @@ public class GameState {
             onGround = false;
             if (coyoteTimer > 0f) coyoteTimer -= dt;
         }
+        // v9: terrain is solid - never end up under the ground on steep slopes / after fast moves
+        float terr = groundY(posX, posZ);
+        if (posY < terr - 0.02f) {
+            posY = terr; velY = Math.max(0f, velY);
+            onGround = true; coyoteTimer = 0.12f; fallPeakY = posY;
+        }
+    }
+
+    // ---- v9 collision helpers
+    private static final float[] SLIDE_ANG = {0.6f, -0.6f, 1.15f, -1.15f, 1.57f, -1.57f};
+    private final float[] freeTmp = new float[2];
+    private float overlapT = 0f, noProgressT = 0f;
+    /** Rock collider radius factor (visual boulder reaches ~1.0-1.2 x scale). */
+    public static final float ROCK_R = 1.08f;
+
+    /** Height of a boulder's (ellipsoid cap) surface at xz, or -1e9 when outside its footprint. */
+    public static float rockTopAt(Level.EnvProp pr, float x, float z) {
+        float s = pr.scale, R = ROCK_R * s;
+        float dx = x - pr.x, dz = z - pr.z;
+        float d2 = (dx * dx + dz * dz) / (R * R);
+        if (d2 >= 1f) return -1e9f;
+        return pr.y + s * (0.25f + 0.95f * (float) Math.sqrt(1f - d2));
+    }
+
+    /** Nearest collision-free spot around (x,z) by spiral search (never onto roofs more than 1 m above). */
+    public boolean findFreeSpot(float x, float y, float z, float r, float h, Enemy self, float maxR, float[] out) {
+        if (!collides3D(x, y, z, r, h, self)) { out[0] = x; out[1] = z; return true; }
+        for (float rad = 0.2f; rad <= maxR; rad += 0.2f) {
+            int n = Math.max(8, (int) (rad * 12f));
+            for (int k = 0; k < n; k++) {
+                double a = (k + (rad * 3.7f)) * 2.0 * Math.PI / n;
+                float px = x + (float) Math.sin(a) * rad, pz = z + (float) Math.cos(a) * rad;
+                float py = computeSupportY(px, y + 0.3f, pz, false);
+                if (py - y > 1.0f) continue;
+                if (!collides3D(px, Math.max(py, y - 0.6f), pz, r, h, self)) { out[0] = px; out[1] = pz; return true; }
+            }
+        }
+        return false;
     }
 
     /** Landing: fall damage beyond ~6 m like BGMI, camera dip + dust. */
@@ -1431,6 +1524,14 @@ public class GameState {
                 }
             }
         }
+        // v9: boulders are walkable (climb low rock slopes, stand on big rocks)
+        int nPr = (g != null && map.big != null) ? g.query(SpatialGrid.CAT_PROP, x - 0.05f, z - 0.05f, x + 0.05f, z + 0.05f, qProp) : 0;
+        for (int q = 0; q < nPr; q++) {
+            Level.EnvProp pr = map.props.get(qProp[q]);
+            if (pr.type != 1 || pr.scale <= 0f) continue;
+            float top = rockTopAt(pr, x, z);
+            if (top > bestY && curY >= top - 0.62f) bestY = top;
+        }
         // 3. Deployed Gloo Wall crystal crest (jump onto Gloo Wall -> roof trick!)
         if (allowGlooTop) {
             for (int i = 0; i < glooWalls.size(); i++) {
@@ -1479,10 +1580,21 @@ public class GameState {
             int nP = g != null ? g.query(SpatialGrid.CAT_PROP, x - r, z - r, x + r, z + r, qProp) : map.props.size();
             for (int q = 0; q < nP; q++) {
                 Level.EnvProp pr = map.props.get(g != null ? qProp[q] : q);
-                if (y > pr.y + 2.2f) continue;
                 float dx = x - pr.x, dz = z - pr.z;
                 float rr = r + pr.radius;
-                if (dx * dx + dz * dz < rr * rr) return true;
+                float d2 = dx * dx + dz * dz;
+                if (d2 >= rr * rr) continue;
+                if (pr.type == 1 && pr.scale > 0f && map.big != null) {
+                    // v9 boulder: blocked only where its surface rises above a step at our leading edge
+                    float d = (float) Math.sqrt(d2), inner = Math.max(0f, d - r);
+                    float ix = d > 1e-4f ? pr.x + dx / d * inner : pr.x, iz = d > 1e-4f ? pr.z + dz / d * inner : pr.z;
+                    float top = rockTopAt(pr, ix, iz);
+                    if (top < -1e8f) top = pr.y + pr.scale * 0.25f;
+                    if (y + 0.45f >= top) continue;
+                    return true;
+                }
+                if (y > pr.y + 2.2f) continue;
+                return true;
             }
         }
         // 3. Parked Vehicles (solid cover!)
@@ -2162,10 +2274,35 @@ public class GameState {
             e.vx += (wishVx - e.vx) * Math.min(1f, dt * 8.5f);
             e.vz += (wishVz - e.vz) * Math.min(1f, dt * 8.5f);
 
+            // v9: detour after getting wedged; escape overlaps instead of freezing in place
+            if (e.detourT > 0f) {
+                e.detourT -= dt;
+                float ds = Math.max(2.2f, (float) Math.sqrt(wishVx * wishVx + wishVz * wishVz));
+                e.vx += ((float) Math.sin(e.detourA) * ds - e.vx) * Math.min(1f, dt * 8.5f);
+                e.vz += ((float) Math.cos(e.detourA) * ds - e.vz) * Math.min(1f, dt * 8.5f);
+            }
+            boolean eOver = collides3D(e.x, e.y, e.z, 0.34f, 1.6f, e);
+            float ex0 = e.x, ez0 = e.z;
             float nx = e.x + e.vx * dt;
-            if (!collides3D(nx, e.y, e.z, 0.34f, 1.6f, e)) e.x = nx; else e.vx *= -0.2f;
+            if (eOver || !collides3D(nx, e.y, e.z, 0.34f, 1.6f, e)) e.x = nx; else e.vx *= -0.2f;
             float nz = e.z + e.vz * dt;
-            if (!collides3D(e.x, e.y, nz, 0.34f, 1.6f, e)) e.z = nz; else e.vz *= -0.2f;
+            if (eOver || !collides3D(e.x, e.y, nz, 0.34f, 1.6f, e)) e.z = nz; else e.vz *= -0.2f;
+            if (eOver) {
+                e.overT += dt;
+                if (e.overT > 0.35f) {
+                    e.overT = 0f;
+                    if (findFreeSpot(e.x, e.y, e.z, 0.34f, 1.6f, e, 3.0f, freeTmp)) { e.x = freeTmp[0]; e.z = freeTmp[1]; }
+                }
+            } else e.overT = 0f;
+            float wishSp = wishVx * wishVx + wishVz * wishVz;
+            if (wishSp > 1.0f && Math.abs(e.x - ex0) + Math.abs(e.z - ez0) < 0.004f) {
+                e.stuckT += dt;
+                if (e.stuckT > 1.2f) {   // pick a free side direction and walk it for a moment
+                    e.stuckT = 0f; e.detourT = 0.9f + rng.nextFloat() * 0.8f;
+                    float base = (float) Math.atan2(wishVx, wishVz);
+                    e.detourA = base + (rng.nextBoolean() ? 1f : -1f) * (1.2f + rng.nextFloat() * 0.9f);
+                }
+            } else if (e.stuckT > 0f) e.stuckT = Math.max(0f, e.stuckT - dt);
 
             // Smooth vertical support & gravity on stairs / balconies!
             float supY = computeSupportY(e.x, e.y, e.z, false);

@@ -65,6 +65,7 @@ public final class Shaders {
             "void main() {\n" +
             "  vec4 tex = texture(uTex, vUV);\n" +
             "  float alpha = tex.a * uTint.a;\n" +
+            "  if (uMode == 5) { if (tex.a < 0.5) discard; alpha = uTint.a; }\n" +
             "  if (alpha < 0.03) discard;\n" +
             "  vec3 N = normalize(vNormal);\n" +
             "  float camD = length(uCamPos - vWorld);\n" +
@@ -99,10 +100,11 @@ public final class Shaders {
             "    }\n" +
             "  }\n" +
             "  vec3 albedo = pow(max(base, vec3(0.0)), vec3(2.2));\n" +
-            "  if (!gl_FrontFacing && uMode != 1 && uMode != 4) N = -N;\n" +
+            "  if (!gl_FrontFacing && uMode != 1 && uMode != 4 && uMode != 5) N = -N;\n" +
             "  vec3 V = normalize(uCamPos - vWorld);\n" +
             "  float ndl = max(dot(N, uSunDir), 0.0);\n" +
             "  if (uMode == 1) ndl = 0.45 + 0.55 * ndl;\n" +
+            "  if (uMode == 5) ndl = 0.30 + 0.70 * max(dot(N, uSunDir), 0.0);\n" +
             "  float sh = (uShadowOn > 0.5) ? shadowPCF(N) : 1.0;\n" +
             "  vec3 sunC = vec3(1.0, 0.92, 0.80) * 2.75;\n" +
             "  vec3 skyC = vec3(0.40, 0.58, 0.92);\n" +
@@ -112,6 +114,8 @@ public final class Shaders {
             "  float spec = pow(max(dot(N, H), 0.0), 42.0) * uSpec * ndl * sh;\n" +
             "  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * uRim;\n" +
             "  vec3 col = albedo * (amb + sunC * ndl * sh) + sunC * spec * 0.22 + skyC * rim * (0.35 + 0.65 * sh);\n" +
+            // v9 foliage: sunlight scattering through leaves when looking toward the sun
+            "  if (uMode == 5) col += albedo * vec3(0.55, 0.75, 0.25) * sunC * 0.35 * pow(max(dot(-V, uSunDir), 0.0), 3.0) * sh;\n" +
             "  if (uMode == 2) {\n" +
             "    float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);\n" +
             "    vec3 refl = pow(mix(vec3(0.50, 0.72, 0.95), vec3(0.86, 0.93, 1.0), fres), vec3(2.2));\n" +
@@ -169,11 +173,16 @@ public final class Shaders {
             "    float gust = 0.6 + 0.4 * sin(uTime * 0.7 + wp.x * 0.05);\n" +
             "    wp.x += (sin(uTime * 2.2 + wp.x * 0.8 + wp.z * 0.45) * 0.075 + sin(uTime * 5.1 + wp.z * 2.3) * 0.015) * w * gust;\n" +
             "    wp.z += cos(uTime * 1.8 + wp.x * 0.55) * 0.05 * w * gust;\n" +
-            "  } else if (uMode == 3) {\n" +
+            "  } else if (uMode == 3 || uMode == 5) {\n" +
             "    float h = max(aPos.y - 1.0, 0.0);\n" +
             "    float s = h * h * 0.009;\n" +
             "    wp.x += sin(uTime * 1.25 + origin.x * 0.31) * s;\n" +
             "    wp.z += cos(uTime * 1.05 + origin.z * 0.27) * s * 0.7;\n" +
+            // v9: leaf flutter on leaf-card texels (atlas u > 0.25), phase varies per vertex
+            "    if (uMode == 5 && aUV.x > 0.25) {\n" +
+            "      float ph = dot(wp.xyz, vec3(1.7, 1.3, 2.1));\n" +
+            "      wp.xyz += vec3(sin(uTime * 4.3 + ph), sin(uTime * 3.1 + ph * 1.3) * 0.6, cos(uTime * 3.7 + ph)) * 0.035 * min(aPos.y * 0.25, 1.0);\n" +
+            "    }\n" +
             "  } else if (uMode == 2) {\n" +
             "    float a1 = wp.x * 0.33 + uTime * 1.15;\n" +
             "    float a2 = wp.z * 0.47 - uTime * 1.55;\n" +
@@ -239,7 +248,10 @@ public final class Shaders {
             "uniform int uInst;\n" +
             "layout(location = 0) in vec3 aPos;\n" +
             "layout(location = 4) in vec4 aInst;\n" +
+            "layout(location = 3) in vec2 aUV;\n" +
+            "out vec2 vUV;\n" +
             "void main() {\n" +
+            "  vUV = aUV;\n" +
             "  if (uInst == 1) {\n" +
             "    float a = fract(sin(dot(aInst.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;\n" +
             "    float c = cos(a), s = sin(a);\n" +
@@ -276,6 +288,19 @@ public final class Shaders {
             "precision mediump float;\n" +
             "out vec4 fragColor;\n" +
             "void main() {\n" +
+            "  fragColor = vec4(1.0);\n" +
+            "}\n";
+
+    /** v9: depth pass for static meshes with optional alpha test (leaf cards cast leafy shadows). */
+    public static final String DEPTH_ALPHA_FS =
+            "#version 300 es\n" +
+            "precision mediump float;\n" +
+            "in vec2 vUV;\n" +
+            "uniform sampler2D uTex;\n" +
+            "uniform int uAlphaTest;\n" +
+            "out vec4 fragColor;\n" +
+            "void main() {\n" +
+            "  if (uAlphaTest == 1 && texture(uTex, vUV).a < 0.5) discard;\n" +
             "  fragColor = vec4(1.0);\n" +
             "}\n";
 
