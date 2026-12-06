@@ -108,7 +108,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private GxAssets.GpuMesh jeep, pickup, wheel, palm, oak, crate;
     // v7 Bharat Battle Royale meshes
     private final GxAssets.GpuMesh[] vehMesh = new GxAssets.GpuMesh[VehicleTypes.COUNT];
-    private GxAssets.GpuMesh cwheel, rakBody, rakClub, stashChest, kioskMesh, grenadeMesh;
+    private GxAssets.GpuMesh cwheel, rakBody, rakClub, stashChest, kioskMesh, grenadeMesh, coinMesh;
     private final GxAssets.GpuMesh[] decoMesh = new GxAssets.GpuMesh[BigMap.DECO_COUNT];
     private static final String[] DECO_FILES = {"hh_crypt", "hh_gravestone", "hh_grave_a", "hh_pumpkin_orange_jackolantern", "hh_post_skull",
             "hh_lantern_standing", "hh_coffin", "hh_arch_gate", "hh_character_ghost", "hh_fence", "hh_fire_basket", null};
@@ -293,6 +293,15 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             gb.addCylinderY(0.035f, 0.07f, 0f, 0.008f, 0.008f, 0.06f, 5, 0.75f, 0.68f, 0.30f);
             grenadeMesh = GxAssets.fromMeshBuilder(gb.build());
         }
+        {
+            // v7 ground coin pile: thick gold disc + rim + a second tilted coin
+            MeshBuilder cb = new MeshBuilder();
+            cb.addCylinderZ(0f, 0.20f, -0.025f, 0.17f, 0.05f, 20, 1.0f, 0.78f, 0.18f);
+            cb.addCylinderZ(0f, 0.20f, -0.032f, 0.12f, 0.064f, 18, 0.86f, 0.58f, 0.08f);
+            cb.addCylinderY(0.10f, 0.0f, 0.06f, 0.12f, 0.12f, 0.035f, 16, 0.95f, 0.70f, 0.14f);
+            cb.addCylinderY(-0.08f, 0.0f, -0.05f, 0.11f, 0.11f, 0.035f, 16, 1.0f, 0.80f, 0.20f);
+            coinMesh = GxAssets.fromMeshBuilder(cb.build());
+        }
 
         boulder = GxAssets.fromMeshBuilder(MeshBuilder.buildBoulderMesh());
         barrel = GxAssets.fromMeshBuilder(MeshBuilder.buildBarrelMesh());
@@ -397,6 +406,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     // ================================================================ FRAME
     @Override
     public void onDrawFrame(GL10 unused) {
+        // v7: let the UI thread (touch / HUD draw) grab the shared lock first - avoids input-dispatch ANRs
+        yieldToUi();
         long now = System.nanoTime();
         float dt = (now - lastFrameNs) * 1e-9f;
         lastFrameNs = now;
@@ -410,6 +421,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             post(new Runnable() { @Override public void run() { applyRenderScale(q); } });
         }
 
+        yieldToUi();
         synchronized (gs) {
             if (gs.mapDirty) {
                 rebuildWorld();
@@ -443,6 +455,11 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
     }
     private int dbgFrames = 0;
+    private static void yieldToUi() {
+        for (int spin = 0; spin < 25 && HudView.uiWaiting.get() > 0; spin++) {
+            try { Thread.sleep(1); } catch (InterruptedException ignored) { return; }
+        }
+    }
     private float dbgAccum = 0f;
 
     private void updateAudioCues() {
@@ -1000,6 +1017,22 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
                 case Level.PK_MEDKIT: drawStatic(medkit, texWhite, modelMat, 1f, 1f, 1f, 1f, 0.2f, 0.4f, 0.3f, 0); break;
                 case Level.PK_AMMO: drawStatic(ammo, texWhite, modelMat, 1f, 1f, 1f, 1f, 0.2f, 0.4f, 0.3f, 0); break;
                 case Level.PK_GLOO: drawStatic(glooOrb, texWhite, modelMat, 1f, 1f, 1f, 1f, 0.45f, 0.6f, 0.5f, 0); break;
+                case Level.PK_COIN:
+                    if (coinMesh != null) { drawStatic(coinMesh, texWhite, modelMat, 1.15f, 1.1f, 1f, 1f, 0.35f, 1.2f, 0.7f, 0); break; }
+                    drawStatic(ammo, texWhite, modelMat, 1.4f, 1.1f, 0.3f, 1f, 0.3f, 0.6f, 0.4f, 0); break;
+                case Level.PK_FRAG:
+                case Level.PK_SMOKE: {
+                    boolean sm = p.type == Level.PK_SMOKE;
+                    Matrix.translateM(modelMat, 0, 0f, 0.10f, 0f);
+                    for (int k = 0; k < 2; k++) {
+                        System.arraycopy(modelMat, 0, tmpMat, 0, 16);
+                        Matrix.translateM(tmpMat, 0, k == 0 ? -0.09f : 0.09f, 0f, 0f);
+                        Matrix.scaleM(tmpMat, 0, 1.7f, 1.7f, 1.7f);
+                        if (sm) drawStatic(grenadeMesh, texWhite, tmpMat, 2.4f, 2.4f, 2.6f, 1f, 0.15f, 0.5f, 0.4f, 0);
+                        else drawStatic(grenadeMesh, texWhite, tmpMat, 1.1f, 1.15f, 1f, 1f, 0.1f, 0.5f, 0.4f, 0);
+                    }
+                    break;
+                }
                 case Level.PK_VEST:
                     Matrix.translateM(modelMat, 0, 0f, -0.05f, 0f);
                     drawStatic(vests[2], texWhite, modelMat, 1f, 1f, 1f, 1f, 0.2f, 0.3f, 0.3f, 0);

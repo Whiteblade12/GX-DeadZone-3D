@@ -26,6 +26,8 @@ import android.view.View;
  * All hit-testing uses view pixels for reliable touch on every aspect ratio.
  */
 public class HudView extends View {
+    /** v7: UI thread announces it wants the gs lock so the GL thread yields (prevents input ANRs on slow GPUs). */
+    public static final java.util.concurrent.atomic.AtomicInteger uiWaiting = new java.util.concurrent.atomic.AtomicInteger();
 
     private final GameState gs;
     private final UiKit ui = new UiKit();
@@ -178,7 +180,9 @@ public class HudView extends View {
         }
         lastFrameNs = now;
 
+        uiWaiting.incrementAndGet();
         synchronized (gs) {
+            uiWaiting.decrementAndGet();
             switch (gs.screen) {
                 case GameState.SCREEN_SPLASH: drawSplash(c, w, h); break;
                 case GameState.SCREEN_LOADING: drawLoading(c, w, h); break;
@@ -2005,7 +2009,9 @@ public class HudView extends View {
         boolean down = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN;
         boolean up = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_CANCEL;
 
+        uiWaiting.incrementAndGet();
         synchronized (gs) {
+            uiWaiting.decrementAndGet();
             int sc = gs.screen;
             if (sc != GameState.SCREEN_PLAYING) {
                 boolean r = menuTouch(ev, action, x, y, down, up);
