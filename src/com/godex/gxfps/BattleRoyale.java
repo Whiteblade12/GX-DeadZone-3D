@@ -15,8 +15,8 @@ import java.util.Random;
 public final class BattleRoyale {
 
     public static final int TOTAL_PLAYERS = 100;
-    public static final float PLANE_ALT = 520f;
-    public static final float PLANE_SPEED = 72f;
+    public static final float PLANE_ALT = 420f;   // v8: lower flight over the 2 km map
+    public static final float PLANE_SPEED = 62f;
     public static final float CHUTE_AUTO_AGL = 135f;
 
     private static final String[] NAMES = {
@@ -51,8 +51,9 @@ public final class BattleRoyale {
 
     // phase table: {wait s, shrink s, radius m, dps}
     private static final float[][] PHASES = {
-            {75, 110, 1150, 1}, {55, 85, 650, 2}, {45, 65, 360, 3}, {40, 50, 190, 5},
-            {30, 40, 95, 8}, {25, 35, 45, 10}, {20, 30, 12, 14}, {15, 25, 0, 18}};
+            // v8 BHARAT (2x2 km): tighter circles, faster pacing
+            {65, 95, 600, 1}, {50, 70, 340, 2}, {40, 55, 190, 3}, {35, 45, 100, 5},
+            {28, 35, 52, 8}, {22, 30, 25, 11}, {18, 25, 8, 14}, {15, 20, 0, 18}};
 
     public final GameState gs;
     public final Zone zone = new Zone();

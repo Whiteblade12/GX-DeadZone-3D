@@ -49,8 +49,9 @@ public final class IslandRenderer {
     private volatile boolean running;
 
     // vegetation instancing
-    private int[] instBroad, instPine, instRock;
-    private int[] nBroad, nPine, nRock;
+    private int[] instBroad, instPine, instRock, instPalm;
+    private int[] nBroad, nPine, nRock, nPalm;
+    private GxAssets.GpuMesh palmMesh;   // v8 coconut palm
     public GxAssets.GpuMesh treeFull, pineFull, treeLow, pineLow, rockMesh;
 
     // misc meshes
@@ -147,14 +148,16 @@ public final class IslandRenderer {
         }
         // macro colour map: 4096 on capable GPUs, 2048 on low tier
         if (texMap != 0) GLES30.glDeleteTextures(1, new int[]{texMap}, 0);
-        texMap = GxAssets.loadTextureScaled(ctx, "map/erangel_color.jpg", gv.lowTier() ? 2 : 1, gv.texWhiteId());
+        texMap = GxAssets.loadTextureScaled(ctx, "map/bharat_color.jpg", gv.lowTier() ? 2 : 1, gv.texWhiteId());
 
-        instBroad = new int[NC]; instPine = new int[NC]; instRock = new int[NC];
-        nBroad = new int[NC]; nPine = new int[NC]; nRock = new int[NC];
+        instBroad = new int[NC]; instPine = new int[NC]; instRock = new int[NC]; instPalm = new int[NC];
+        nBroad = new int[NC]; nPine = new int[NC]; nRock = new int[NC]; nPalm = new int[NC];
+        if (palmMesh == null) palmMesh = GxAssets.fromMeshBuilder(LandmarkMeshes.build(LandmarkMeshes.PALM));
         for (int c = 0; c < NC; c++) {
             nBroad[c] = d.cTreesBroad[c].length / 4; instBroad[c] = uploadInst(d.cTreesBroad[c]);
             nPine[c] = d.cTreesPine[c].length / 4; instPine[c] = uploadInst(d.cTreesPine[c]);
             nRock[c] = d.cRocks[c].length / 4; instRock[c] = uploadInst(d.cRocks[c]);
+            if (d.cTreesPalm != null) { nPalm[c] = d.cTreesPalm[c].length / 4; instPalm[c] = uploadInst(d.cTreesPalm[c]); }
         }
         running = true;
         worker = new Thread(new Runnable() {
@@ -175,7 +178,7 @@ public final class IslandRenderer {
             if (chunkVbo[c] != 0) GLES30.glDeleteBuffers(1, new int[]{chunkVbo[c]}, 0);
             freeChunk(c);
             if (proxy[c] != null) GLES30.glDeleteBuffers(1, new int[]{proxy[c].vbo}, 0);
-            int[] ib = {instBroad[c], instPine[c], instRock[c]};
+            int[] ib = {instBroad[c], instPine[c], instRock[c], instPalm[c]};
             for (int b : ib) if (b != 0) GLES30.glDeleteBuffers(1, new int[]{b}, 0);
         }
         ready.clear();
@@ -396,6 +399,7 @@ public final class IslandRenderer {
             boolean full = dist < fullTreeNow;
             if (nBroad[c] > 0) drawInstanced(full ? treeFull : treeLow, instBroad[c], nBroad[c], 3, 0.08f);
             if (nPine[c] > 0) drawInstanced(full ? pineFull : pineLow, instPine[c], nPine[c], 3, 0.06f);
+            if (nPalm[c] > 0) drawInstanced(palmMesh, instPalm[c], nPalm[c], 3, 0.07f);
             if (nRock[c] > 0 && (sp || dist < 600f)) drawInstanced(rockMesh, instRock[c], nRock[c], 0, 0.1f);
         }
     }

@@ -286,6 +286,9 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         stashChest = GxAssets.loadStatic(am, "models/stash_chest.gxm");
         kioskMesh = GxAssets.loadStatic(am, "models/shop_kiosk.gxm");
         for (int i = 0; i < DECO_FILES.length; i++) if (DECO_FILES[i] != null) decoMesh[i] = GxAssets.loadStatic(am, "models/" + DECO_FILES[i] + ".gxm");
+        // v8 BHARAT: procedural Indian monuments + food stall
+        for (int i = LandmarkMeshes.FIRST; i <= LandmarkMeshes.LAST && i < decoMesh.length; i++)
+            if (i != LandmarkMeshes.PALM) decoMesh[i] = GxAssets.fromMeshBuilder(LandmarkMeshes.build(i));
         {
             MeshBuilder gb = new MeshBuilder();
             gb.addEllipsoid(0f, 0f, 0f, 0.075f, 0.095f, 0.075f, 8, 10, 0.24f, 0.30f, 0.16f);
@@ -1178,12 +1181,15 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
                 float[] d = map.deco.get(i);
                 int id = (int) d[0];
                 float dd = dist2(d[1], d[3], cx, cz);
-                if (dd > (id == BigMap.DECO_STATUE ? 900f * 900f : 260f * 260f)) continue;
-                if (shadowPass && dist2(d[1], d[3], focusX, focusZ) > 46f * 46f) continue;
+                float far = id == BigMap.DECO_STATUE ? 900f : (id >= LandmarkMeshes.FIRST ? LandmarkMeshes.drawDist(id) : 260f);
+                if (dd > far * far) continue;
+                float shR = id >= LandmarkMeshes.FIRST && id != LandmarkMeshes.FOOD_STALL ? 46f + LandmarkMeshes.radius(id) : 46f;
+                if (shadowPass && dist2(d[1], d[3], focusX, focusZ) > shR * shR) continue;
                 if (id == BigMap.DECO_GHOST) continue;     // translucent pass
                 if (id == BigMap.DECO_STATUE) {
                     soldierScale = d[5];
                     statueR = 1.65f; statueG = 1.28f; statueB = 0.42f;
+                    if (d.length >= 9) { statueR = d[6] * 1.6f; statueG = d[7] * 1.6f; statueB = d[8] * 1.6f; }   // v8 bronze
                     drawSoldier(0, d[1], d[2], d[3], d[4], 0.05f, 0f, false, 0f, true, 0.4f, GameState.W_SCAR, 0f, false, false, 0f, 1f);
                     soldierScale = 1f; statueR = -1f;
                     continue;

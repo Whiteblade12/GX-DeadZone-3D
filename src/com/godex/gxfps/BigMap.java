@@ -10,8 +10,8 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * GX DeadZone v6 - "Erangel"-style 4x4 km battle royale island.
- * Reads the offline layout (assets/map/erangel_layout.json + erangel_h.bin) and instantiates every
+ * GX DeadZone v8 - "BHARAT": a 2x2 km battle royale map shaped like India (cities, food stalls, monuments).
+ * Reads the offline layout (assets/map/bharat_layout.json + bharat_h.bin) and instantiates every
  * building (houses, apartments, school, warehouses, hangars, barracks, prison, container yards),
  * bridges, compound walls, forests, rocks, loot and vehicles onto the streamed heightfield.
  */
@@ -24,6 +24,22 @@ public final class BigMap {
     public static final class Poi {
         public String name, kind;
         public float x, z, r, y;
+        // v8 BHARAT: state + famous street food (eat at the stall = heal + buff)
+        public String state = "", food = "", foodHi = "";
+        public int foodHp = 30, buff = 1;
+    }
+
+    /** v8: text drawn on the full map (BHARAT, seas, regions). */
+    public static final class Label {
+        public String text;
+        public float x, z;
+        public int size;
+    }
+
+    /** v8: street-food stall instance {x,y,z,yaw} bound to its city. */
+    public static final class Stall {
+        public float x, y, z, yaw;
+        public Poi poi;
     }
 
     /** Island metadata shared with the renderer & BR director. */
@@ -34,19 +50,26 @@ public final class BigMap {
         // per chunk index lists (by element centre)
         public int[][] cWalls, cSlabs, cStairs, cDecor, cRoofs;
         // per chunk instanced vegetation {x,y,z,scale}*n
-        public float[][] cTreesBroad, cTreesPine, cRocks;
+        public float[][] cTreesBroad, cTreesPine, cRocks, cTreesPalm;   // v8: coconut palms
         // per chunk far proxy boxes (11-float vertices)
         public float[][] cProxy;
         public final List<float[]> buildings = new ArrayList<float[]>(); // {type,x,z,rot,baseY,w,d,tier}
         public final List<float[]> lootSpots = new ArrayList<float[]>(); // {x,y,z,tier}
         public final List<float[]> roads = new ArrayList<float[]>();     // minimap polylines (flattened xz pairs)
+        // v8 BHARAT
+        public String mapName = "BHARAT";
+        public final List<Label> labels = new ArrayList<Label>();
+        public final List<Stall> stalls = new ArrayList<Stall>();
+        public final List<float[]> monuments = new ArrayList<float[]>(); // {decoId, x, z, radius}
+        public final List<String> monumentNames = new ArrayList<String>();
     }
+    private static JSONArray LMS = null;
 
     private static final List<float[]> LOOT = new ArrayList<float[]>();
 
     // ------------------------------------------------------------------ public entry
     public static Level.MapDef build(AssetManager am, Terrain t) throws Exception {
-        String js = new String(GxAssets.readAll(am, "map/erangel_layout.json"), "UTF-8");
+        String js = new String(GxAssets.readAll(am, "map/bharat_layout.json"), "UTF-8");
         JSONObject L = new JSONObject(js);
         Level.MapDef m = new Level.MapDef();
         m.worldSize = (float) L.optDouble("size", SIZE);
@@ -65,8 +88,22 @@ public final class BigMap {
             p.z = (float) o.getDouble("z");
             p.r = (float) o.getDouble("r");
             p.y = t.height(p.x, p.z);
+            p.state = o.optString("state", "");
+            p.food = o.optString("food", "");
+            p.foodHi = o.optString("foodHi", "");
+            p.foodHp = o.optInt("hp", 30);
+            p.buff = o.optInt("buff", 1);
             d.pois.add(p);
         }
+        d.mapName = L.optString("name", "BHARAT");
+        JSONArray lb = L.optJSONArray("labels");
+        if (lb != null) for (int i = 0; i < lb.length(); i++) {
+            JSONObject o = lb.getJSONObject(i);
+            Label l = new Label();
+            l.text = o.getString("text"); l.x = (float) o.getDouble("x"); l.z = (float) o.getDouble("z"); l.size = o.optInt("size", 1);
+            d.labels.add(l);
+        }
+        LMS = L.optJSONArray("landmarks");
 
         synchronized (Level.PENDING_DECOR) {
             JSONArray bl = L.getJSONArray("buildings");
@@ -154,6 +191,8 @@ public final class BigMap {
 
         // v7: Bhoot Bangla haunted mansion + graveyard (before loot roll so its rooms get tier-2 loot)
         addHauntedHouse(m, d, t, rng);
+        // v8: Indian monuments (Taj Mahal, India Gate, Qutub Minar, Charminar, ...)
+        addMonuments(m, d, t);
 
         // loot: every building interior spot gets a weighted roll (military & school = high tier)
         for (int i = 0; i < d.lootSpots.size(); i++) {
@@ -178,6 +217,7 @@ public final class BigMap {
         m.grid = new SpatialGrid(m, 8f);
         // v7 content that needs the broadphase for placement
         addKiosks(m, d, t);
+        addFoodStalls(m, d, t);
         addStashes(m, d, t, new Random(9091L));
         addStreetLoot(m, d, t, new Random(5150L));
         addExtraVehicles(m, d, t, new Random(7777L));
@@ -186,9 +226,12 @@ public final class BigMap {
             int[] cnt = new int[VehicleTypes.COUNT];
             StringBuilder sb = new StringBuilder();
             for (float[] v : m.vehicles) { int ty = VehicleTypes.clampType((int) v[0]); if (cnt[ty]++ == 0) sb.append(VehicleTypes.NAME[ty]).append('@').append((int) v[1]).append(',').append((int) v[2]).append(' '); }
-            android.util.Log.i("GXV7", "vehicles=" + m.vehicles.size() + " kiosks=" + m.kiosks.size() + " stashes=" + m.stashes.size()
+            android.util.Log.i("GXV7", "vehicles=" + m.vehicles.size() + " kiosks=" + m.kiosks.size() + " stalls=" + d.stalls.size() + " monuments=" + d.monuments.size() + " stashes=" + m.stashes.size()
                     + " pickups=" + m.pickups.size() + " deco=" + m.deco.size() + " types=" + java.util.Arrays.toString(cnt));
             android.util.Log.i("GXV7", "first: " + sb);
+            StringBuilder st = new StringBuilder();
+            for (Stall s2 : d.stalls) st.append(s2.poi.name).append('@').append((int) s2.x).append(',').append((int) s2.z).append(' ');
+            android.util.Log.i("GXV7", "stalls: " + st);
         }
         return m;
     }
@@ -530,7 +573,9 @@ public final class BigMap {
     // ------------------------------------------------------------------ chunk partition + far proxies
     // ================================================================ v7 CONTENT
     public static final int DECO_CRYPT = 0, DECO_GRAVESTONE = 1, DECO_GRAVE = 2, DECO_PUMPKIN = 3, DECO_SKULLPOST = 4, DECO_LANTERN = 5,
-            DECO_COFFIN = 6, DECO_ARCH = 7, DECO_GHOST = 8, DECO_FENCE = 9, DECO_FIRE = 10, DECO_STATUE = 11, DECO_COUNT = 12;
+            DECO_COFFIN = 6, DECO_ARCH = 7, DECO_GHOST = 8, DECO_FENCE = 9, DECO_FIRE = 10, DECO_STATUE = 11,
+            // v8: procedural Indian monuments 12..24, food stall 25, coconut palm 26 (see LandmarkMeshes)
+            DECO_STALL = LandmarkMeshes.FOOD_STALL, DECO_PALM = LandmarkMeshes.PALM, DECO_COUNT = 27;
 
     private static boolean wallsNear(Level.MapDef m, float x, float z, float r) {
         if (m.grid != null) {
@@ -594,9 +639,12 @@ public final class BigMap {
 
     /** Bhoot Bangla: dark 3-storey mansion + timber wing, graveyard, crypt, skull posts, ghosts, stashes. */
     private static void addHauntedHouse(Level.MapDef m, Data d, Terrain t, Random rng) {
-        float[][] cand = {{1260, 1660}, {2600, 1700}, {1450, 2650}, {2280, 2820}, {920, 1560}, {3020, 1480}, {1900, 980}, {2500, 3200}, {1150, 2300}};
+        float sk = m.worldSize / 4000f;
+        float[][] cand = {{1260 * sk, 1660 * sk}, {2600 * sk, 1700 * sk}, {1450 * sk, 2650 * sk}, {2280 * sk, 2820 * sk}, {920 * sk, 1560 * sk}};
         float hx = -1, hz = -1;
-        for (float[] c : cand) {
+        float[] lmH = layoutLandmark("haunted");
+        if (lmH != null) { hx = lmH[0]; hz = lmH[1] - 9f; }   // complex spans z -13..+31 around the mansion
+        if (hx < 0) for (float[] c : cand) {
             for (int k = 0; k < 9 && hx < 0; k++) {
                 float x = c[0] + (k % 3 - 1) * 70f, z = c[1] + (k / 3 - 1) * 70f;
                 if (!flatLand(t, x, z, 24f, 4.5f)) continue;
@@ -609,7 +657,7 @@ public final class BigMap {
             }
             if (hx >= 0) break;
         }
-        if (hx < 0) { hx = 1260; hz = 1660; }
+        if (hx < 0) { hx = 1260 * sk; hz = 1660 * sk; }
         float by = t.height(hx, hz);
         for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) by = Math.max(by, t.height(hx + i * 6f, hz + j * 6f));
         by += 0.05f;
@@ -660,9 +708,11 @@ public final class BigMap {
         m.landmarks.add(new float[]{hx, hz, 40f});
 
         // GX Victory Statue: a 16 m golden soldier on a hill plinth
-        float[][] sc = {{2050, 2800}, {1700, 1250}, {2850, 2200}, {1200, 1900}, {3300, 3300}};
+        float[][] sc = {{2050 * sk, 2800 * sk}, {1700 * sk, 1250 * sk}, {2850 * sk, 2200 * sk}, {1200 * sk, 1900 * sk}};
+        float[] lmS = layoutLandmark("gx_statue");
+        if (lmS != null) sc = new float[][]{{lmS[0], lmS[1]}};
         for (float[] c : sc) {
-            if (!flatLand(t, c[0], c[1], 9f, 3f) || wallsNear(m, c[0], c[1], 25f) || onRoad(d, c[0], c[1], 12f)) continue;
+            if (lmS == null && (!flatLand(t, c[0], c[1], 9f, 3f) || wallsNear(m, c[0], c[1], 25f) || onRoad(d, c[0], c[1], 12f))) continue;
             float sy = t.height(c[0], c[1]);
             m.walls.add(new Level.WallBox(c[0] - 4f, sy - 2f, c[1] - 4f, c[0] + 4f, sy + 2.4f, c[1] + 4f, 6));
             m.walls.add(new Level.WallBox(c[0] - 5.5f, sy - 2f, c[1] - 5.5f, c[0] + 5.5f, sy + 0.8f, c[1] + 5.5f, 6));
@@ -675,13 +725,98 @@ public final class BigMap {
         }
     }
 
+    /** v8: inside a monument footprint (keeps kiosks / stalls / cars off the Taj Mahal lawns). */
+    private static boolean inMonument(Data d, float x, float z, float pad) {
+        for (float[] mo : d.monuments) {
+            float r = mo[3] + pad;
+            if ((mo[1] - x) * (mo[1] - x) + (mo[2] - z) * (mo[2] - z) < r * r) return true;
+        }
+        return false;
+    }
+
+    /** v8: a landmark from the baked layout -> {x, z, rot, w, d, y} or null. */
+    private static float[] layoutLandmark(String type) {
+        if (LMS == null) return null;
+        try {
+            for (int i = 0; i < LMS.length(); i++) {
+                JSONObject o = LMS.getJSONObject(i);
+                if (!type.equals(o.getString("type"))) continue;
+                return new float[]{(float) o.getDouble("x"), (float) o.getDouble("z"), o.getInt("rot"),
+                        (float) o.getDouble("w"), (float) o.getDouble("d"), (float) o.optDouble("y", 0)};
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** v8: procedural Indian monuments + invisible colliders, placed beside their host cities by the baker. */
+    private static void addMonuments(Level.MapDef m, Data d, Terrain t) {
+        if (LMS == null) return;
+        for (int i = 0; i < LMS.length(); i++) {
+            JSONObject o;
+            try { o = LMS.getJSONObject(i); } catch (Exception e) { continue; }
+            String type = o.optString("type");
+            int id = LandmarkMeshes.idForType(type);
+            if (id < 0) continue;                  // haunted / gx_statue handled by addHauntedHouse
+            float x = (float) o.optDouble("x"), z = (float) o.optDouble("z");
+            int rot = o.optInt("rot", 0) & 3;
+            float by = t.height(x, z);
+            float yaw = rot * (float) (Math.PI * 0.5);
+            m.deco.add(new float[]{id, x, by, z, yaw, 1f});
+            float cs = (float) Math.cos(yaw), sn = (float) Math.sin(yaw);
+            float hw = (float) o.optDouble("w", 20) * 0.5f, hd = (float) o.optDouble("d", 20) * 0.5f;
+            // whole footprint: walkable at the base-platform top (0.35 m)
+            m.slabs.add(new Level.FloorSlab(x - hw, z - hd, x + hw, z + hd, by + 0.35f, 0.4f, -2));
+            for (float[] c : LandmarkMeshes.colliders(id)) {
+                float ax = c[1], az = c[2], bx = c[3], bz = c[4];
+                float x0 = x + ax * cs + az * sn, z0 = z - ax * sn + az * cs;
+                float x1 = x + bx * cs + bz * sn, z1 = z - bx * sn + bz * cs;
+                if (c[0] == 0f) m.walls.add(new Level.WallBox(x0, by + c[5], z0, x1, by + c[6], z1, -2));
+                else m.slabs.add(new Level.FloorSlab(x0, z0, x1, z1, by + c[5], 0.4f, -2));
+            }
+            if (id == LandmarkMeshes.STATUE_UNITY) {   // the "Statue of Unity": a giant bronze figure on the pedestal
+                m.deco.add(new float[]{DECO_STATUE, x, by + 10.85f, z, yaw, 13.5f, 0.62f, 0.52f, 0.36f});
+            }
+            String label = o.optString("label", type.toUpperCase());
+            d.monuments.add(new float[]{id, x, z, LandmarkMeshes.radius(id)});
+            d.monumentNames.add(label);
+            m.landmarkNames.add(label);
+            m.landmarks.add(new float[]{x, z, LandmarkMeshes.radius(id)});
+            // a little reward for sightseeing
+            float fx = x + sn * (hd + 3f), fz = z + cs * (hd + 3f);
+            m.pickups.add(new float[]{Level.PK_COIN, fx, t.height(fx, fz) + 0.05f, fz});
+        }
+    }
+
+    /** v8: one street-food stall per city (famous local dish) - eat to heal + get a buff. */
+    private static void addFoodStalls(Level.MapDef m, Data d, Terrain t) {
+        for (Poi p : d.pois) {
+            if (p.food == null || p.food.length() == 0) continue;
+            for (int k = 0; k < 80; k++) {
+                float a = 1.2f + k * 2.399f, rr = 9f + k * p.r * 0.011f;
+                float x = p.x + (float) Math.sin(a) * rr, z = p.z + (float) Math.cos(a) * rr;
+                if (!flatLand(t, x, z, 2.2f, 1.0f) || wallsNear(m, x, z, 3.0f) || propsNear(m, x, z, 2.8f) || inMonument(d, x, z, 3f)) continue;
+                boolean nearKiosk = false;
+                for (float[] kk : m.kiosks) if (Math.abs(kk[0] - x) + Math.abs(kk[2] - z) < 7f) { nearKiosk = true; break; }
+                if (nearKiosk) continue;
+                float yaw = (float) Math.atan2(p.x - x, p.z - z);   // serving side faces the city centre
+                if (k == 0) yaw = 0f;
+                Stall s = new Stall();
+                s.x = x; s.z = z; s.y = t.height(x, z); s.yaw = yaw; s.poi = p;
+                d.stalls.add(s);
+                m.deco.add(new float[]{DECO_STALL, x, s.y, z, yaw, 1f});
+                collider(m, t, x, z, 1.3f);
+                break;
+            }
+        }
+    }
+
     /** One GX shop terminal per POI, on free flat ground near the centre. */
     private static void addKiosks(Level.MapDef m, Data d, Terrain t) {
         for (Poi p : d.pois) {
             for (int k = 0; k < 40; k++) {
                 float a = k * 2.399f, rr = 6f + k * p.r * 0.018f;
                 float x = p.x + (float) Math.sin(a) * rr, z = p.z + (float) Math.cos(a) * rr;
-                if (!flatLand(t, x, z, 2.5f, 1.2f) || wallsNear(m, x, z, 3.2f) || propsNear(m, x, z, 2.5f)) continue;
+                if (!flatLand(t, x, z, 2.5f, 1.2f) || wallsNear(m, x, z, 3.2f) || propsNear(m, x, z, 2.5f) || inMonument(d, x, z, 3f)) continue;
                 float yaw = (float) Math.atan2(p.x - x, p.z - z);
                 if (k == 0) yaw = 0f;
                 m.kiosks.add(new float[]{x, t.height(x, z), z, yaw});
@@ -726,7 +861,7 @@ public final class BigMap {
         }
     }
 
-    /** v7: fill Erangel with 100+ vehicles of 15 types (towns, roads, military, coast). */
+    /** v7/v8: fill BHARAT with 100+ vehicles of 15 types (cities, highways, military, coast). */
     private static void addExtraVehicles(Level.MapDef m, Data d, Terrain t, Random rng) {
         // re-skin some of the layout's jeeps/pickups for variety
         for (int i = 0; i < m.vehicles.size(); i++) {
@@ -743,7 +878,7 @@ public final class BigMap {
             int[] pool = p.kind.equals("city") || p.kind.equals("town") || p.kind.equals("school") ? city
                     : (p.kind.equals("military") || p.kind.equals("prison") ? military
                     : (p.kind.startsWith("containers") || p.kind.equals("quarry") ? industrial : village));
-            int want = 2 + (p.r >= 150f ? 2 : 1) + (p.kind.equals("military") ? 3 : 0);
+            int want = 3 + (p.r >= 60f ? 1 : 0) + (p.kind.equals("city") ? 1 : 0) + (p.kind.equals("military") ? 3 : 0);
             for (int k = 0, got = 0; k < 160 && got < want; k++) {
                 float a = rng.nextFloat() * 6.283f, rr = p.r * (0.25f + rng.nextFloat() * 1.0f);
                 float x = p.x + (float) Math.sin(a) * rr, z = p.z + (float) Math.cos(a) * rr;
@@ -756,12 +891,13 @@ public final class BigMap {
         int[] roadPool = {VehicleTypes.SEDAN, VehicleTypes.MOTO, VehicleTypes.TRUCK, VehicleTypes.TEMPO, VehicleTypes.JEEP, VehicleTypes.BUS,
                 VehicleTypes.TAXI, VehicleTypes.PICKUP, VehicleTypes.SPORTS, VehicleTypes.ARMORED, VehicleTypes.POLICE, VehicleTypes.CYCLE};
         for (float[] r : d.roads) {
+            if (r[0] >= 2f) continue;                     // town streets are already covered by POI vehicles
             float acc = 0f;
             for (int k = 1; k + 3 < r.length; k += 2) {
                 float ax = r[k], az = r[k + 1], bx = r[k + 2], bz = r[k + 3];
                 float len = (float) Math.hypot(bx - ax, bz - az);
                 acc += len;
-                if (acc < 350f) continue;
+                if (acc < 130f) continue;
                 acc = 0f;
                 float yaw = (float) Math.atan2(bx - ax, bz - az);
                 float nx = (float) Math.cos(yaw), nz = -(float) Math.sin(yaw);
@@ -771,7 +907,7 @@ public final class BigMap {
         }
         // speed boats on the coast / lakes (shallow water next to land)
         int boats = 0;
-        for (int k = 0; k < 20000 && boats < 18; k++) {
+        for (int k = 0; k < 30000 && boats < 22; k++) {
             float x = 120f + rng.nextFloat() * (m.worldSize - 240f), z = 120f + rng.nextFloat() * (m.worldSize - 240f);
             float h = t.height(x, z);
             if (h > -1.8f || h < -9f) continue;
@@ -793,6 +929,7 @@ public final class BigMap {
     private static boolean tryPlaceVehicle(Level.MapDef m, Data d, Terrain t, int type, float x, float z, float yaw, boolean poi) {
         float hl = VehicleTypes.HALF_L[type], hw = VehicleTypes.HALF_W[type];
         if (x < 30f || z < 30f || x > m.worldSize - 30f || z > m.worldSize - 30f) return false;
+        if (inMonument(d, x, z, 4f)) return false;
         if (!flatLand(t, x, z, Math.max(hl, 1.5f), type == VehicleTypes.TANK ? 2.0f : 1.1f)) return false;
         float fx = (float) Math.sin(yaw), fz = (float) Math.cos(yaw);
         for (int k = -1; k <= 1; k++) {
@@ -822,15 +959,15 @@ public final class BigMap {
         for (int i = 0; i < m.roofs.size(); i++) { float[] b = m.roofs.get(i); ro[cidx(C, cs, (b[0] + b[2]) * 0.5f, (b[1] + b[3]) * 0.5f)].add(i); }
         d.cWalls = toArr(w); d.cSlabs = toArr(s); d.cStairs = toArr(st); d.cDecor = toArr(de); d.cRoofs = toArr(ro);
 
-        FloatBag[] tb = fbags(NC), tp = fbags(NC), rk = fbags(NC);
+        FloatBag[] tb = fbags(NC), tp = fbags(NC), rk = fbags(NC), pl = fbags(NC);
         for (Level.EnvProp p : m.props) {
             if (p.type >= 4) continue;          // v7 collision-only props (landmarks, kiosks)
             int c = cidx(C, cs, p.x, p.z);
-            FloatBag bag = p.type == 1 ? rk[c] : (p.kind == 1 ? tp[c] : tb[c]);
+            FloatBag bag = p.type == 1 ? rk[c] : (p.kind == 1 ? tp[c] : (p.kind == 2 ? pl[c] : tb[c]));
             bag.add(p.x); bag.add(p.y); bag.add(p.z); bag.add(p.scale);
         }
-        d.cTreesBroad = new float[NC][]; d.cTreesPine = new float[NC][]; d.cRocks = new float[NC][];
-        for (int c = 0; c < NC; c++) { d.cTreesBroad[c] = tb[c].arr(); d.cTreesPine[c] = tp[c].arr(); d.cRocks[c] = rk[c].arr(); }
+        d.cTreesBroad = new float[NC][]; d.cTreesPine = new float[NC][]; d.cRocks = new float[NC][]; d.cTreesPalm = new float[NC][];
+        for (int c = 0; c < NC; c++) { d.cTreesBroad[c] = tb[c].arr(); d.cTreesPine[c] = tp[c].arr(); d.cRocks[c] = rk[c].arr(); d.cTreesPalm[c] = pl[c].arr(); }
 
         // proxies: one coloured box + roof cap per building, grouped per chunk
         FloatBag[] px = fbags(NC);

@@ -20,7 +20,7 @@ public class Level {
     public static final int MODE_TRAINING = 3;
 
     public static final String[] MODE_NAMES = {
-        "CLASSIC  \u2022  ERANGEL-X",
+        "CLASSIC  \u2022  BHARAT",
         "TEAM DEATHMATCH",
         "SURVIVAL",
         "TRAINING GROUND"

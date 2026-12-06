@@ -82,6 +82,9 @@ public class HudView extends View {
     private float royaleShownResult = 0f;
     private static final float ROYALE_SPIN_S = 3.4f;
     private final RectF rStashBtn = new RectF(), rShopBtn = new RectF(), rNadeSwap = new RectF(), rShopClose = new RectF();
+    private final RectF rEatBtn = new RectF();   // v8 food stall
+    static final int[] BUFF_COL = {0xFFFFFFFF, 0xFF38E1FF, 0xFFFFC23A, 0xFF5CFF7A, 0xFFC08CFF};
+    static final String[] BUFF_TAG = {"", "SPD", "SHD", "HP+", "JMP"};
     private final RectF[] rShopItem = new RectF[GameState.SHOP_NAMES.length];
     { for (int i = 0; i < rShopItem.length; i++) rShopItem[i] = new RectF(); }
     private final RectF[] rSlotPills = new RectF[5];
@@ -141,7 +144,7 @@ public class HudView extends View {
         icDrive = GxAssets.loadBitmap(am, "ui/ic_drive.png");
         for (int i = 0; i < 5; i++) wpnIcons[i] = GxAssets.loadBitmap(am, "ui/wpn_" + i + ".png");
         emblem = GxAssets.loadBitmap(am, "ui/gx_emblem.jpg");
-        miniMap = loadScaled(am, "map/erangel_mini.jpg", 1);
+        miniMap = loadScaled(am, "map/bharat_mini.jpg", 1);
         for (int i = 0; i < 3; i++) loadBg[i] = loadScaled(am, "ui/loading_bg_" + (i + 1) + ".jpg", 1);
         lobbyThumb = loadScaled(am, "ui/lobby_bg.jpg", 2);
         for (int i = 0; i < 5; i++) { rWeaponChips[i] = new RectF(); rSlotPills[i] = new RectF(); }
@@ -352,7 +355,7 @@ public class HudView extends View {
         }
         drawGameTitle(c, w * 0.5f, h * 0.13f, u * 0.075f, 1f);
         String mode = Level.MODE_NAMES[Math.max(0, Math.min(Level.MODE_NAMES.length - 1, gs.gameMode))];
-        String sub = gs.gameMode == Level.MODE_CLASSIC_BR ? "ERANGEL-X  \u2022  4 x 4 KM  \u2022  100 PLAYERS"
+        String sub = gs.gameMode == Level.MODE_CLASSIC_BR ? "BHARAT  \u2022  2 x 2 KM INDIA  \u2022  100 PLAYERS"
                 : Level.MODE_SUBS[Math.max(0, Math.min(Level.MODE_SUBS.length - 1, gs.gameMode))];
         if (gs.lanMatch) sub = "LAN PARTY  \u2022  " + gs.lan.playerCount() + " PLAYERS  \u2022  " + sub;
         ui.text(c, mode, w * 0.97f, h * 0.30f, u * 0.042f, UiKit.GOLD, Paint.Align.RIGHT, false);
@@ -433,7 +436,7 @@ public class HudView extends View {
         ui.panel(c, rf, u * 0.012f, 0, 0.75f);
         c.save();
         c.clipRect(rf);
-        String tick = "BHARAT BATTLE ROYALE v7.0  \u2022  RAKSHAS BOSSES   \u2022   190+ VEHICLES: TANK, BUS, TEMPO, BIKE, BOAT   \u2022   GRENADES & SMOKE   \u2022   SHOPS & COINS   \u2022   HIDDEN LOOT   \u2022   BHOOT BANGLA   \u2022   GOLD ROYALE   ";
+        String tick = "BHARAT BATTLE ROYALE v8.0  \u2022  NEW MAP: BHARAT - INDIA 2x2 KM   \u2022   33 CITIES & THEIR FAMOUS FOOD: VADA PAV, LITTI CHOKHA, JALEBI FAFDA, BIRYANI, DOSA...   \u2022   EAT = HEAL + BUFF   \u2022   TAJ MAHAL, INDIA GATE, CHARMINAR, QUTUB MINAR   \u2022   RAKSHAS BOSSES   \u2022   100+ VEHICLES   \u2022   GOLD ROYALE   ";
         tp.setTextSize(u * 0.024f);
         float tw = tp.measureText(tick);
         float off = (t * u * 0.08f) % tw;
@@ -649,7 +652,7 @@ public class HudView extends View {
 
     private String modeSub(int m) {
         switch (m) {
-            case Level.MODE_CLASSIC_BR: return "Erangel-X \u2022 4x4 km \u2022 100 players";
+            case Level.MODE_CLASSIC_BR: return "BHARAT \u2022 2x2 km India \u2022 100 players";
             case Level.MODE_CLASH_TDM: return "4v4 \u2022 Fast respawn \u2022 First to 20";
             case Level.MODE_SURVIVAL: return "Endless waves \u2022 Hold the town";
             default: return "Infinite ammo \u2022 All weapons";
@@ -1188,6 +1191,41 @@ public class HudView extends View {
                 ui.text(c, Math.round(d) + "m", projX, projY + u * 0.04f, u * 0.017f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
             }
         }
+        // v8: street-food stall signs + monument names floating in the world
+        for (int i = 0; i < gs.foodStalls.size(); i++) {
+            GameState.FoodStall fs = gs.foodStalls.get(i);
+            float dx = fs.x - gs.posX, dz = fs.z - gs.posZ;
+            float d = (float) Math.sqrt(dx * dx + dz * dz);
+            if (d > 70f || gs.airPhase != GameState.AIR_NONE) continue;
+            if (!project(fs.x, fs.y + 3.4f, fs.z, w, h)) continue;
+            float a = d < 45f ? 1f : (70f - d) / 25f;
+            int al = (int) (255 * a);
+            float ts = u * (d < 20f ? 0.026f : 0.021f);
+            p.setStyle(Paint.Style.FILL);
+            tp.setTextSize(ts);
+            float tw = tp.measureText(fs.food) * 0.5f + u * 0.02f;
+            rf.set(projX - tw, projY - ts * 1.25f, projX + tw, projY + ts * 1.25f);
+            p.setColor(Color.argb((int) (al * 0.78f), 120, 30, 4));
+            c.drawRoundRect(rf, u * 0.01f, u * 0.01f, p);
+            p.setColor(Color.argb(al, 255, 150, 30));
+            c.drawRect(rf.left, rf.bottom - u * 0.004f, rf.right, rf.bottom, p);
+            ui.text(c, fs.food, projX, projY + ts * 0.15f, ts, Color.argb(al, 255, 236, 200), Paint.Align.CENTER, false);
+            ui.text(c, fs.city.toUpperCase() + " \u2022 " + GameState.BUFF_NAME[fs.buff] + " \u2022 " + Math.round(d) + "m",
+                    projX, projY + ts * 1.25f + u * 0.022f, u * 0.016f, Color.argb(al, BUFF_COL[fs.buff] >> 16 & 255, BUFF_COL[fs.buff] >> 8 & 255, BUFF_COL[fs.buff] & 255), Paint.Align.CENTER, false);
+        }
+        if (gs.map.big != null && gs.airPhase == GameState.AIR_NONE) {
+            BigMap.Data bd = gs.map.big;
+            for (int i = 0; i < bd.monuments.size(); i++) {
+                float[] mo = bd.monuments.get(i);
+                float dx = mo[1] - gs.posX, dz = mo[2] - gs.posZ;
+                float d = (float) Math.sqrt(dx * dx + dz * dz);
+                if (d < 25f || d > 420f) continue;
+                if (!project(mo[1], gs.map.terrain != null ? gs.map.terrain.height(mo[1], mo[2]) + 34f : 34f, mo[2], w, h)) continue;
+                int al = d > 340f ? (int) (230 * (420f - d) / 80f) : 230;
+                ui.text(c, bd.monumentNames.get(i), projX, projY, u * 0.021f, Color.argb(al, 255, 214, 120), Paint.Align.CENTER, false);
+                ui.text(c, Math.round(d) + "m", projX, projY + u * 0.026f, u * 0.016f, Color.argb(al, 230, 230, 230), Paint.Align.CENTER, false);
+            }
+        }
         // airdrop markers
         if (gs.br != null) {
             for (int i = 0; i < gs.br.drops.size(); i++) {
@@ -1212,7 +1250,7 @@ public class HudView extends View {
         c.clipRect(rf.left + 3, rf.top + 3, rf.right - 3, rf.bottom - 3);
         boolean big = gs.map.terrain != null && miniMap != null;
         float S = mapScaleWorld();
-        float view = big ? (gs.airPhase != GameState.AIR_NONE ? 1400f : 420f) : S;
+        float view = big ? (gs.airPhase != GameState.AIR_NONE ? Math.min(1400f, S * 0.6f) : Math.min(420f, S * 0.17f)) : S;
         float cxw = big ? gs.posX : S * 0.5f, czw = big ? gs.posZ : S * 0.5f;
         float scale = (mapS - 6f) / view;
         float ox = rf.centerX() - cxw * scale, oy = rf.centerY() - czw * scale;
@@ -1264,6 +1302,17 @@ public class HudView extends View {
 
     private void drawV7Markers(Canvas c, float ox, float oy, float sc, float u, float k) {
         p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < gs.foodStalls.size(); i++) {            // v8 food stalls: steaming bowl icon
+            GameState.FoodStall fs = gs.foodStalls.get(i);
+            float x = ox + fs.x * sc, y = oy + fs.z * sc;
+            int bc = BUFF_COL[fs.buff];
+            p.setColor(fs.cooldown > 0f ? Color.rgb(120, 110, 100) : Color.rgb(255, 120, 20));
+            c.drawCircle(x, y, u * 0.0085f * k, p);
+            p.setColor(Color.rgb(40, 16, 4));
+            c.drawRect(x - u * 0.0055f * k, y - u * 0.0005f * k, x + u * 0.0055f * k, y + u * 0.0035f * k, p);
+            p.setColor(bc);
+            c.drawCircle(x, y - u * 0.0035f * k, u * 0.0022f * k, p);
+        }
         for (int i = 0; i < gs.kiosks.size(); i++) {
             GameState.Kiosk ki = gs.kiosks.get(i);
             float x = ox + ki.x * sc, y = oy + ki.z * sc;
@@ -1458,6 +1507,29 @@ public class HudView extends View {
         String helm = gs.helmetLevel > 0 ? "HELM " + gs.helmetLevel : "NO HELM";
         ui.text(c, vest, bx, by - u * 0.012f, u * 0.019f, gs.vestLevel > 0 ? UiKit.CYAN : UiKit.TEXT_DIM, Paint.Align.LEFT, false);
         ui.text(c, helm, bx + bw, by - u * 0.012f, u * 0.019f, gs.helmetLevel > 0 ? UiKit.CYAN : UiKit.TEXT_DIM, Paint.Align.RIGHT, false);
+        // v8: active food buff pill (timer bar) above the health bar
+        if (gs.buffTimer > 0f && gs.buffType > 0) {
+            int bc = BUFF_COL[gs.buffType];
+            float pw = bw * 0.62f, ph = u * 0.042f;
+            float pxl = (w - pw) * 0.5f, pyt = by - u * 0.075f;
+            float pop = gs.buffFlash > 0f ? 1f + 0.12f * (float) Math.sin(gs.buffFlash * 12f) : 1f;
+            c.save();
+            c.scale(pop, pop, w * 0.5f, pyt + ph * 0.5f);
+            rf.set(pxl, pyt, pxl + pw, pyt + ph);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.argb(190, 10, 12, 18));
+            c.drawRoundRect(rf, ph * 0.5f, ph * 0.5f, p);
+            float fr = Math.min(1f, gs.buffTimer / GameState.BUFF_DURATION);
+            p.setColor(Color.argb(150, Color.red(bc), Color.green(bc), Color.blue(bc)));
+            c.drawRoundRect(rf.left, rf.bottom - u * 0.007f, rf.left + pw * fr, rf.bottom, u * 0.003f, u * 0.003f, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.0025f); p.setColor(bc);
+            c.drawRoundRect(rf, ph * 0.5f, ph * 0.5f, p);
+            p.setStyle(Paint.Style.FILL);
+            c.drawCircle(rf.left + ph * 0.5f, rf.centerY(), ph * 0.32f, p);
+            ui.text(c, BUFF_TAG[gs.buffType], rf.left + ph * 0.5f, rf.centerY() + u * 0.005f, u * 0.0125f, Color.rgb(15, 15, 20), Paint.Align.CENTER, false);
+            ui.text(c, GameState.BUFF_NAME[gs.buffType] + "  " + (int) Math.ceil(gs.buffTimer) + "s", rf.left + ph * 1.1f, rf.centerY() + u * 0.007f, u * 0.019f, Color.WHITE, Paint.Align.LEFT, false);
+            c.restore();
+        }
         if (gs.drivingVehicle != null) {
             int kmh = Math.round(Math.abs(gs.drivingVehicle.speed) * 3.6f);
             ui.text(c, kmh + " KM/H", w * 0.5f, by - u * 0.03f, u * 0.026f, Color.WHITE, Paint.Align.CENTER, false);
@@ -1647,6 +1719,15 @@ public class HudView extends View {
         if (gs.drivingVehicle == null && gs.nearKiosk != null) {
             rShopBtn.set(w * 0.40f, ctxY, w * 0.60f, ctxY + h * 0.1f);
             ui.goldButton(c, rShopBtn, "GX SHOP", gs.coins + " COINS", gs.clock, pressed(rShopBtn));
+            ctxY -= h * 0.12f;
+        }
+        rEatBtn.setEmpty();
+        if (gs.drivingVehicle == null && gs.nearStall != null) {
+            GameState.FoodStall fs = gs.nearStall;
+            rEatBtn.set(w * 0.37f, ctxY, w * 0.63f, ctxY + h * 0.1f);
+            String sub = fs.cooldown > 0f ? "COOKING... " + (int) Math.ceil(fs.cooldown) + "s"
+                    : "+" + fs.hp + " HP  \u2022  " + GameState.BUFF_NAME[fs.buff];
+            ui.goldButton(c, rEatBtn, "EAT " + fs.food, sub, gs.clock, pressed(rEatBtn));
         }
         if (gs.drivingVehicle != null) {
             // driving: fire = boost, keep only RIGHT FIRE
@@ -1761,7 +1842,7 @@ public class HudView extends View {
                 c.drawRect(rf, p);
                 p.setShader(null);
                 ui.text(c, "\u26A0 RAKSHAS HAVE AWAKENED \u26A0", w * 0.5f, h * 0.37f, u * 0.05f * pulse + u * 0.01f, Color.argb((int) (255 * a), 255, 70, 50), Paint.Align.CENTER, false);
-                ui.text(c, "TWO DEMONS ROAM ERANGEL \u2022 KILL ONE FOR +250 GOLD", w * 0.5f, h * 0.405f, u * 0.022f, Color.argb((int) (230 * a), 255, 220, 200), Paint.Align.CENTER, false);
+                ui.text(c, "TWO DEMONS ROAM BHARAT \u2022 KILL ONE FOR +250 GOLD", w * 0.5f, h * 0.405f, u * 0.022f, Color.argb((int) (230 * a), 255, 220, 200), Paint.Align.CENTER, false);
             }
             Rakshas.Mon best = null; float bd = 1e9f;
             for (int i = 0; i < rk.mons.size(); i++) {
@@ -1833,11 +1914,43 @@ public class HudView extends View {
             c.drawLine(rf.left, rf.top + side * i / 8f, rf.right, rf.top + side * i / 8f, p);
         }
         if (gs.map.big != null) {
-            for (int i = 0; i < gs.map.big.pois.size(); i++) {
-                BigMap.Poi poi = gs.map.big.pois.get(i);
-                if (poi.name == null) continue;
-                ui.text(c, poi.name.toUpperCase(), ox + poi.x * sc, oy + poi.z * sc, u * 0.018f, Color.WHITE, Paint.Align.CENTER, false);
+            BigMap.Data bd = gs.map.big;
+            // v8: India map lettering (BHARAT, seas, regions)
+            for (int i = 0; i < bd.labels.size(); i++) {
+                BigMap.Label lb = bd.labels.get(i);
+                float lx = ox + lb.x * sc, ly = oy + lb.z * sc;
+                if (lb.size >= 3) {
+                    ui.spaced(c, lb.text, lx, ly, u * 0.052f, u * 0.024f, Color.argb(105, 255, 153, 51));
+                    ui.spaced(c, "INDIA", lx, ly + u * 0.03f, u * 0.02f, u * 0.014f, Color.argb(120, 255, 255, 255));
+                } else if (lb.size == 2) {
+                    ui.spaced(c, lb.text, lx, ly, u * 0.024f, u * 0.008f, Color.argb(200, 150, 205, 255));
+                } else {
+                    ui.spaced(c, lb.text, lx, ly, u * 0.017f, u * 0.006f, Color.argb(170, 255, 240, 210));
+                }
             }
+            for (int i = 0; i < bd.pois.size(); i++) {
+                BigMap.Poi poi = bd.pois.get(i);
+                if (poi.name == null) continue;
+                float px = ox + poi.x * sc, py = oy + poi.z * sc;
+                ui.text(c, poi.name.toUpperCase(), px, py - u * 0.012f, u * 0.0175f, Color.WHITE, Paint.Align.CENTER, false);
+                if (poi.food != null && poi.food.length() > 0)
+                    ui.text(c, poi.food, px, py + u * 0.022f, u * 0.0118f, Color.argb(215, 255, 178, 90), Paint.Align.CENTER, false);
+            }
+            // legend
+            float lx = rf.right + u * 0.02f, ly = rf.top + u * 0.05f;
+            ui.text(c, "BHARAT \u2022 2 x 2 KM", lx, ly, u * 0.026f, UiKit.GOLD, Paint.Align.LEFT, false);
+            ui.text(c, bd.pois.size() + " CITIES \u2022 " + gs.foodStalls.size() + " FOOD STALLS", lx, ly + u * 0.035f, u * 0.017f, UiKit.TEXT, Paint.Align.LEFT, false);
+            ui.text(c, "EAT LOCAL FOOD FOR:", lx, ly + u * 0.08f, u * 0.018f, Color.rgb(255, 178, 90), Paint.Align.LEFT, false);
+            for (int b = 1; b <= 4; b++) {
+                float yy = ly + u * 0.08f + b * u * 0.034f;
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(BUFF_COL[b]);
+                c.drawCircle(lx + u * 0.008f, yy - u * 0.006f, u * 0.007f, p);
+                ui.text(c, GameState.BUFF_NAME[b], lx + u * 0.024f, yy, u * 0.016f, Color.WHITE, Paint.Align.LEFT, false);
+                ui.text(c, GameState.BUFF_DESC[b], lx + u * 0.024f, yy + u * 0.017f, u * 0.012f, UiKit.TEXT_DIM, Paint.Align.LEFT, false);
+            }
+            if (gs.foodsEaten > 0)
+                ui.text(c, "DISHES EATEN: " + gs.foodsEaten, lx, ly + u * 0.3f, u * 0.017f, UiKit.GOLD, Paint.Align.LEFT, false);
         }
         drawZoneCircles(c, ox, oy, sc, u);
         if (gs.br != null) {
@@ -1863,7 +1976,12 @@ public class HudView extends View {
         if (gs.map.landmarkNames != null)
             for (int i = 0; i < gs.map.landmarkNames.size() && i < gs.map.landmarks.size(); i++) {
                 float[] lm = gs.map.landmarks.get(i);
-                ui.text(c, gs.map.landmarkNames.get(i), ox + lm[0] * sc, oy + lm[1] * sc - u * 0.02f, u * 0.018f, Color.rgb(255, 120, 90), Paint.Align.CENTER, false);
+                float lmx = ox + lm[0] * sc, lmy = oy + lm[1] * sc;
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(Color.rgb(255, 210, 90));
+                path.reset(); path.moveTo(lmx, lmy - u * 0.009f); path.lineTo(lmx + u * 0.007f, lmy + u * 0.005f); path.lineTo(lmx - u * 0.007f, lmy + u * 0.005f); path.close();
+                c.drawPath(path, p);
+                ui.text(c, gs.map.landmarkNames.get(i), lmx, lmy - u * 0.014f, u * 0.0145f, Color.rgb(255, 214, 120), Paint.Align.CENTER, false);
             }
         drawPlayerArrow(c, ox + gs.posX * sc, oy + gs.posZ * sc, u * 0.02f, gs.yaw);
         ui.text(c, "TAP ANYWHERE TO CLOSE", w * 0.5f, h * 0.99f, u * 0.02f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
@@ -2226,6 +2344,7 @@ public class HudView extends View {
                 }
                 if (!rStashBtn.isEmpty() && rStashBtn.contains(x, y)) { gs.openStash(); return; }
                 if (!rShopBtn.isEmpty() && rShopBtn.contains(x, y)) { resetPointers(); gs.setShopOpen(true); click(); return; }
+                if (!rEatBtn.isEmpty() && rEatBtn.contains(x, y)) { gs.eatFood(); return; }
                 if (!rNadeSwap.isEmpty() && rNadeSwap.contains(x, y) && gs.drivingVehicle == null && gs.airPhase == GameState.AIR_NONE) { gs.cycleGrenade(); return; }
                 if (rPause.contains(x, y)) { resetPointers(); gs.screen = GameState.SCREEN_PAUSED; click(); return; }
                 if (rMinimap.contains(x, y)) { mapOpen = true; if (gs.sound != null) gs.sound.uiOpen(); return; }

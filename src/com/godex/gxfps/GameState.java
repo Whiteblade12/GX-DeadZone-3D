@@ -146,6 +146,23 @@ public class GameState {
     public static class Kiosk {
         public float x, y, z, yaw;
     }
+    /** v8 BHARAT: street-food stall - eat the city's famous dish to heal and get a buff. */
+    public static class FoodStall {
+        public float x, y, z, yaw;
+        public String city, state, food, foodHi;
+        public int hp, buff;
+        public float cooldown;        // per-player re-use timer (s)
+    }
+    public final List<FoodStall> foodStalls = new ArrayList<FoodStall>();
+    public FoodStall nearStall;
+    public static final int BUFF_NONE = 0, BUFF_SPEED = 1, BUFF_SHIELD = 2, BUFF_REGEN = 3, BUFF_JUMP = 4;
+    public static final String[] BUFF_NAME = {"", "SPEED BOOST", "IRON BELLY SHIELD", "HEALTH REGEN", "SUPER JUMP"};
+    public static final String[] BUFF_DESC = {"", "+25% run speed", "-35% damage taken", "+3 HP every second", "Jump 2x higher, no fall damage"};
+    public static final float BUFF_DURATION = 60f, STALL_COOLDOWN = 75f;
+    public int buffType = BUFF_NONE;
+    public float buffTimer = 0f, buffFlash = 0f, regenAcc = 0f;
+    public int foodsEaten = 0;
+    public String lastFood = "";
     public final List<Grenade> grenades = new ArrayList<Grenade>();
     public final List<SmokeCloud> smokes = new ArrayList<SmokeCloud>();
     public final List<Stash> stashes = new ArrayList<Stash>();
@@ -409,9 +426,9 @@ public class GameState {
 
     private Level.MapDef loadIsland() throws Exception {
         if (cachedIsland != null) { loadProgress = 0.85f; return cachedIsland; }
-        loadStage = "Loading Erangel-X terrain...";
+        loadStage = "Loading BHARAT - India terrain...";
         loadProgress = 0.08f;
-        Terrain t = Terrain.load(assets, "map/erangel_h.bin");
+        Terrain t = Terrain.load(assets, "map/bharat_h.bin");
         if (t == null) return null;
         loadProgress = 0.30f;
         loadStage = "Raising 938 buildings...";
@@ -525,6 +542,7 @@ public class GameState {
         particles.clear();
         grenades.clear(); smokes.clear(); stashes.clear(); kiosks.clear(); blasts.clear();
         rakshas = null; nearStash = null; nearKiosk = null; shopOpen = false;
+        foodStalls.clear(); nearStall = null; buffType = BUFF_NONE; buffTimer = 0f; buffFlash = 0f; regenAcc = 0f; foodsEaten = 0; lastFood = "";
         coins = 0; coinsEarnedTotal = 0; fragCount = 0; smokeCount = 0; grenadeMode = 0; lastGoldAward = 0;
         for (int i = 0; i < map.stashes.size(); i++) {
             float[] a = map.stashes.get(i);
@@ -535,6 +553,16 @@ public class GameState {
             float[] a = map.kiosks.get(i);
             Kiosk k = new Kiosk(); k.x = a[0]; k.y = a[1]; k.z = a[2]; k.yaw = a[3];
             kiosks.add(k);
+        }
+        if (map.big != null) {
+            for (int i = 0; i < map.big.stalls.size(); i++) {
+                BigMap.Stall bs = map.big.stalls.get(i);
+                FoodStall f = new FoodStall();
+                f.x = bs.x; f.y = bs.y; f.z = bs.z; f.yaw = bs.yaw;
+                f.city = bs.poi.name; f.state = bs.poi.state; f.food = bs.poi.food; f.foodHi = bs.poi.foodHi;
+                f.hp = bs.poi.foodHp; f.buff = bs.poi.buff;
+                foodStalls.add(f);
+            }
         }
 
         for (int i = 0; i < map.vehicles.size(); i++) {
@@ -646,7 +674,7 @@ public class GameState {
         if (proning) { proning = false; crouching = true; return; }      // BGMI: jump from prone = get up
         if (crouching) { crouching = false; return; }
         if (onGround || coyoteTimer > 0f) {
-            velY = 5.95f;
+            velY = (buffTimer > 0f && buffType == BUFF_JUMP) ? 9.4f : 5.95f;   // v8: super-jump food buff
             onGround = false;
             coyoteTimer = 0f;
             crouching = false;
@@ -991,6 +1019,7 @@ public class GameState {
             slopeFactor = clamp(1f - grade * 0.55f, 0.62f, 1.08f);
         }
         topSpeed *= slopeFactor;
+        if (!swimming) topSpeed *= buffSpeedMul();          // v8: food buff (vada pav power!)
 
         float fx = (float) Math.sin(yaw), fz = (float) Math.cos(yaw);
         // camera looks along +Z at yaw 0 -> screen-right is -X (v7 fix: strafe was mirrored)
@@ -1091,7 +1120,7 @@ public class GameState {
             screenShake = Math.max(screenShake, Math.min(0.5f, fallH * 0.05f));
             if (sound != null) sound.playLand();
         }
-        if (fallH > 6.5f && airPhase == AIR_NONE) {
+        if (fallH > 6.5f && airPhase == AIR_NONE && !(buffTimer > 0f && buffType == BUFF_JUMP && fallH < 16f)) {
             int dmg = (int) ((fallH - 6.5f) * 9f);
             if (dmg > 0) applyEnvironmentDamage(dmg, "FALL");
         }
@@ -2228,6 +2257,7 @@ public class GameState {
             vestHp = Math.max(0f, vestHp - rawDmg * 1.2f);
             if (vestHp <= 0f) vestLevel = 0;
         }
+        if (buffTimer > 0f && buffType == BUFF_SHIELD) mult *= 0.65f;      // v8: food buff
         int finalDmg = Math.max(2, Math.round(rawDmg * mult));
         hp -= finalDmg;
         hurtFlashTimer = 0.28f;
@@ -2739,6 +2769,25 @@ public class GameState {
                 if (dx * dx + dz * dz < 3.2f * 3.2f && Math.abs(k.y - posY) < 2f) { nearKiosk = k; break; }
             }
         }
+        // ---- v8 food stalls + active food buff
+        nearStall = null;
+        for (int i = 0; i < foodStalls.size(); i++) {
+            FoodStall f = foodStalls.get(i);
+            if (f.cooldown > 0f) f.cooldown -= dt;
+            if (nearStall == null && drivingVehicle == null && airPhase == AIR_NONE) {
+                float dx = f.x - posX, dz = f.z - posZ;
+                if (dx * dx + dz * dz < 4.6f * 4.6f && Math.abs(f.y - posY) < 2.2f) nearStall = f;
+            }
+        }
+        if (buffFlash > 0f) buffFlash -= dt;
+        if (buffTimer > 0f) {
+            buffTimer -= dt;
+            if (buffType == BUFF_REGEN && hp > 0 && hp < maxHp) {
+                regenAcc += dt * 3f;
+                if (regenAcc >= 1f) { int add = (int) regenAcc; regenAcc -= add; hp = Math.min(maxHp, hp + add); }
+            }
+            if (buffTimer <= 0f) { buffTimer = 0f; showBanner(BUFF_NAME[buffType] + " WORE OFF"); buffType = BUFF_NONE; }
+        }
         if (nearKiosk == null) shopOpen = false;
         // ---- wrecked vehicle smoke
         for (int i = 0; i < vehicles.size(); i++) {
@@ -2790,6 +2839,32 @@ public class GameState {
         addCoins(c, "HIDDEN STASH FOUND!");
     }
 
+    /** v8: eat the local speciality at a street-food stall -> heal + timed buff. */
+    public synchronized void eatFood() {
+        FoodStall f = nearStall;
+        if (f == null || screen != SCREEN_PLAYING) return;
+        if (f.cooldown > 0f) {
+            showBanner(f.food + " IS BEING COOKED... " + (int) Math.ceil(f.cooldown) + "s");
+            if (sound != null) sound.playTick();
+            return;
+        }
+        int before = hp;
+        hp = Math.min(maxHp, hp + f.hp);
+        buffType = f.buff;
+        buffTimer = BUFF_DURATION;
+        buffFlash = 1.6f;
+        regenAcc = 0f;
+        f.cooldown = STALL_COOLDOWN;
+        foodsEaten++;
+        lastFood = f.food;
+        pickupFlashTimer = 0.4f;
+        if (sound != null) { sound.playPickup(); sound.uiConfirm(); }
+        spawnBurst(f.x, f.y + 1.6f, f.z, 18, 1f, 0.62f, 0.12f);
+        showBanner("YUM! " + f.food + " (" + f.city.toUpperCase() + ")  +" + (hp - before) + " HP  \u2022  " + BUFF_NAME[buffType]);
+    }
+
+    public float buffSpeedMul() { return buffTimer > 0f && buffType == BUFF_SPEED ? 1.25f : 1f; }
+
     public synchronized void setShopOpen(boolean open) {
         shopOpen = open && nearKiosk != null;
         if (sound != null) sound.uiConfirm();
@@ -2826,7 +2901,7 @@ public class GameState {
                 break;
             }
             case 9: {
-                if (br == null) { shopMsg = "AIRDROPS ONLY ON ERANGEL"; shopMsgT = 2f; return; }
+                if (br == null) { shopMsg = "AIRDROPS ONLY ON BHARAT MAP"; shopMsgT = 2f; return; }
                 br.callAirdrop(nearKiosk.x + 12f, nearKiosk.z + 12f);
                 break;
             }

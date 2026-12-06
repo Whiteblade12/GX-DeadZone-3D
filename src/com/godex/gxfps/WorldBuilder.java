@@ -315,6 +315,7 @@ public final class WorldBuilder {
     }
 
     static void addWallBox(MeshBuilder[] mbs, Level.WallBox wb) {
+        if (wb.tex == -2) return;   // v8: invisible collider (landmark meshes draw themselves)
         int tid = (wb.tex >= 1 && wb.tex < NUM_TEX) ? wb.tex : 6;
         float sx = wb.x1 - wb.x0, sy = wb.y1 - wb.y0, sz = wb.z1 - wb.z0;
         mbs[tid].addBoxUV((wb.x0 + wb.x1) * 0.5f, (wb.y0 + wb.y1) * 0.5f, (wb.z0 + wb.z1) * 0.5f, sx, sy, sz,
@@ -322,6 +323,7 @@ public final class WorldBuilder {
     }
 
     static void addSlab(MeshBuilder[] mbs, Level.FloorSlab sl) {
+        if (sl.tex == -2) return;   // v8: invisible walkable surface
         int tid = (sl.tex >= 1 && sl.tex < NUM_TEX) ? sl.tex : 5;
         float sx = sl.x1 - sl.x0, sz = sl.z1 - sl.z0;
         mbs[tid].addBoxUV((sl.x0 + sl.x1) * 0.5f, sl.yTop - sl.thickness * 0.5f, (sl.z0 + sl.z1) * 0.5f, sx, sl.thickness, sz,

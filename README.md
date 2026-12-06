@@ -1,24 +1,71 @@
-# Bharat Battle Royale by GX Studio (v7.0)
+# Bharat Battle Royale by GX Studio (v8.0)
 
 A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by **GX Studio**, inspired by Free Fire and BGMI.
 
-- Pure Java. The APK is self-contained (about 60 MB), so all maps, models, animations, textures, music and SFX ship inside it with no runtime downloads.
+- Pure Java. The APK is self-contained, so all maps, models, animations, textures, music and SFX ship inside it with no runtime downloads.
+- **v8 swaps the old Erangel island for a hand-built 2 x 2 km map of INDIA**, with 33 real cities and 33 street-food stalls.
 
-| Lobby | Gold Royale lucky draw |
+| Plane over India | Freefall over the coast |
 |---|---|
-| ![lobby](screenshots/v7_lobby.jpg) | ![gold royale](screenshots/v7_gold_royale.jpg) |
-| **Rakshas at the Bhoot Bangla** | **Rakshas awakens (boss bar)** |
-| ![rakshas](screenshots/v7_rakshas_bhoot_bangla.jpg) | ![awaken](screenshots/v7_rakshas_awakens.jpg) |
-| **Premium parachute** | **Haunted graveyard** |
-| ![chute](screenshots/v7_premium_chute.jpg) | ![graveyard](screenshots/v7_graveyard.jpg) |
-| **GX Shop terminal (Pochinki)** | **Vehicles: city bus** |
-| ![shop](screenshots/v7_gx_shop_kiosk.jpg) | ![bus](screenshots/v7_vehicles_bus.jpg) |
-| **Smoke grenade** | **Map: shops and landmarks** |
-| ![smoke](screenshots/v7_smoke_grenade.jpg) | ![map](screenshots/v7_map_landmarks.jpg) |
+| ![plane](screenshots/v8_01_plane_over_india.jpg) | ![freefall](screenshots/v8_02_freefall_india.jpg) |
+| **Full map: BHARAT, labelled INDIA** | **Eat local food: Mumbai vada pav** |
+| ![map](screenshots/v8_03_bharat_map.jpg) | ![eat](screenshots/v8_04_eat_vada_pav.jpg) |
+| **Food buff: speed boost** | **Taj Mahal, Agra** |
+| ![buff](screenshots/v8_05_speed_boost.jpg) | ![taj](screenshots/v8_06_taj_mahal.jpg) |
+| **Vada pav stall, Mumbai** | **India Gate and Qutub Minar, Delhi** |
+| ![stall](screenshots/v8_07_food_stall_mumbai.jpg) | ![delhi](screenshots/v8_08_india_gate_qutub.jpg) |
+| **Golden Temple, Amritsar** | **ISRO launch pad, Sriharikota** |
+| ![gt](screenshots/v8_09_golden_temple.jpg) | ![isro](screenshots/v8_10_isro_launchpad.jpg) |
+| **Charminar, Hyderabad** | **Statue of Unity, Kevadia** |
+| ![charminar](screenshots/v8_11_charminar.jpg) | ![sou](screenshots/v8_12_statue_of_unity.jpg) |
 
-## What's new in v7.0: Bharat Battle Royale
+## What's new in v8.0: the BHARAT map
 
-### Erangel gets wild
+### A 2 x 2 km map shaped like India
+- The 4 km Erangel-X island is replaced by **BHARAT**, a 2 x 2 km map traced from India's real outline (lat/lon projected onto the map).
+  - It includes Kashmir and Ladakh, the Northeast, Kutch, the Kerala coast, and the **Andaman islands** in the Bay of Bengal.
+- **Real geography:**
+  - The snow-capped **Himalaya** wall runs across the north.
+  - The **Thar desert** lies in Rajasthan and the green **Ganga plains** stretch across the north.
+  - The **Deccan plateau** fills the south and the **Western Ghats** run along the west coast.
+  - Seven rivers cross the map: Indus, Ganga, Yamuna, Brahmaputra, Narmada, Godavari and Krishna.
+  - 27 bridges and a highway network link the cities.
+- **33 cities at their real relative positions**, each with its own size and buildings:
+  - **North:** Delhi, Agra, Jaipur, Kota, Jaisalmer, Pokhran, Amritsar, Srinagar, Leh, Manali.
+  - **East:** Lucknow, Varanasi, Patna, Kolkata, Guwahati, Imphal.
+  - **West and central:** Ahmedabad, Kevadia, Kandla Port, Mumbai, Nagpur, Indore.
+  - **South:** Hyderabad, Goa, Bengaluru, Chennai, Kochi, Madurai, Kanyakumari, Puri, Vizag, Jharia Mines, Port Blair.
+- **Labels:** the map is labelled **INDIA**, with ARABIAN SEA, BAY OF BENGAL, INDIAN OCEAN, HIMALAYAS, THAR, DECCAN and ANDAMAN marked. City and food names appear on both the minimap and the full map.
+- **Map contents:** 689 buildings, about 2,900 trees (including coastal palms), 198 vehicles, 33 GX Shop terminals, 69 hidden stashes and about 2,700 ground loot pickups.
+
+### 15 Indian landmarks (procedural 3D, with collision)
+- Taj Mahal, India Gate, Qutub Minar, Gateway of India, Charminar, Golden Temple (with its sarovar), Hawa Mahal, Statue of Unity, the ISRO rocket launch pad, a South Indian gopuram, the Shanti Stupa, Jagannath Temple and Victoria Memorial.
+- Also included: the Bhoot Bangla haunted house (with its Rakshas) and a GX Studio statue.
+
+### Street-food stalls: eat to heal and get a boost
+Every city has a colourful stall with a striped canopy, sign board and benches.
+- Walk up to a stall and tap **EAT** to heal and gain a **60-second buff**.
+- Each stall then needs **75 s** of cooking time before you can eat there again.
+- Active buffs show as a pill above the health bar, and the full map counts the dishes you've eaten.
+
+| Buff | Effect | Example dishes |
+|---|---|---|
+| SPEED BOOST | +25% run speed | Mumbai vada pav, Kota kachori, Varanasi paan, Bengaluru dosa, Chennai idli sambar, Assam tea, Nagpur santra |
+| IRON BELLY SHIELD | -35% damage taken | Delhi chole bhature, Jaipur dal baati, Patna litti chokha, Hyderabad biryani, Lucknow kebab, Amritsar kulcha and lassi |
+| HEALTH REGEN | +3 HP every second | Ahmedabad jalebi fafda, Agra petha, Kolkata rosogolla, Goa fish curry, Kochi sadhya, Leh momos, Srinagar kahwa |
+| SUPER JUMP | jumps 2x higher, no fall damage | Manali maggi, Kevadia dhokla, Kanyakumari murukku |
+
+Heal amounts range from +20 HP (paan) to +60 HP (Hyderabadi biryani).
+
+### Tuned for the smaller map
+- The plane now flies at 420 m and 62 m/s.
+- The zone has 8 faster phases, starting with a 600 m radius.
+- Kiosks, stalls, vehicles and loot are kept clear of monument footprints.
+- Roads blend smoothly into city pads.
+
+## v7.0 features (still included, now on the BHARAT map)
+
+### Bosses, vehicles, money and grenades
 - **2 Rakshas bosses:** Indian mythic demons (Maha-Rakshas Kumbh and Rakshas Raktabeej), 4.6 m tall with spiked clubs.
   - They awaken at random spots 2 minutes into the match with a roar and a screen-wide warning.
   - They hunt the player and bots, wind up ground-smashing club attacks and leap across the map.
@@ -39,7 +86,7 @@ A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by
 - **New landmarks:**
   - **Bhoot Bangla:** a haunted dark-brick mansion with a graveyard, crypt, coffins, skull posts, jack-o'-lanterns, fire baskets, floating ghosts and legendary stashes.
   - **GX Victory Statue:** a 16 m golden soldier on a hill with an AWM at its feet.
-- **Starting kit:** every Erangel drop starts with **10 shield walls, 5 medkits, 2 frags and 2 smokes**.
+- **Starting kit:** every Classic drop starts with **10 shield walls, 5 medkits, 2 frags and 2 smokes**.
 - **More ground loot:** nearly every building spot has gear, often with ammo and a bonus item, and more loot lies on the streets of every POI.
 
 ### Lobby
@@ -59,7 +106,7 @@ A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by
 
 ## v6.0 features (still included)
 
-### Erangel-X: a 4 × 4 km streamed island with 100 players
+### Erangel-X: a 4 × 4 km streamed island with 100 players (replaced by BHARAT in v8)
 - **Terrain:** a 4096² heightmapped terrain with hills, a river, lakes and a warped coastline, plus 2 bridges and a road network.
 - **World objects:** 938 buildings in towns, a military base, a school and villages, plus about 13,000 trees and 2,700 rocks.
 - **Streaming and LOD:** terrain chunks stream around the camera with 4 levels of detail. Building interiors and detail stream in from a worker thread.
@@ -95,7 +142,7 @@ A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by
 - "**GX STUDIO**" glows on both faces.
 
 ### Modes
-- **Classic (Erangel-X, 100 players):** the full battle-royale match described above.
+- **Classic (BHARAT 2 x 2 km, 100 players):** the full battle-royale match described above (on the Erangel-X island before v8).
 - **Team Deathmatch (4v4):** the first team to 20 kills wins.
 - **Survival:** endless enemy waves.
 - **Training Ground:** infinite ammo, all weapons and target dummies.

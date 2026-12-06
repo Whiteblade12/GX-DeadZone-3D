@@ -85,7 +85,7 @@ public final class Rakshas {
             m.leapCd = 4f + k * 2f;
             mons.add(m);
         }
-        gs.showBanner("\u26A0 2 RAKSHAS HAVE AWAKENED ON ERANGEL!");
+        gs.showBanner("\u26A0 2 RAKSHAS HAVE AWAKENED IN BHARAT!");
         if (gs.sound != null) { gs.sound.playZoneWarn(); gs.sound.playRoar(0f); }
     }
 
