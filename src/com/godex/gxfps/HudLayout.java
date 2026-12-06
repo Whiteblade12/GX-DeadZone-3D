@@ -6,10 +6,10 @@ import android.content.SharedPreferences;
 public final class HudLayout {
 
     public static final int JOY = 0, FIRE_R = 1, FIRE_L = 2, SCOPE = 3, JUMP = 4, CROUCH = 5, PRONE = 6,
-            RUN = 7, SHIELD = 8, HEAL = 9, RELOAD = 10, COUNT = 11;
+            RUN = 7, SHIELD = 8, HEAL = 9, RELOAD = 10, GRENADE = 11, COUNT = 12;
 
     public static final String[] NAMES = {"Joystick", "Fire (R)", "Fire (L)", "Scope", "Jump", "Crouch", "Prone",
-            "Sprint", "Shield Wall", "Heal", "Reload"};
+            "Sprint", "Shield Wall", "Heal", "Reload", "Grenade"};
 
     /** default x, y (fraction of width/height) and radius (fraction of min(w,h)). */
     private static final float[][] DEF = {
@@ -24,6 +24,7 @@ public final class HudLayout {
             {0.305f, 0.690f, 0.062f},  // SHIELD
             {0.330f, 0.890f, 0.050f},  // HEAL
             {0.740f, 0.560f, 0.046f},  // RELOAD
+            {0.600f, 0.790f, 0.050f},  // GRENADE (v7)
     };
 
     public final float[] x = new float[COUNT], y = new float[COUNT], r = new float[COUNT];

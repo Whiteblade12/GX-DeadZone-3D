@@ -61,6 +61,17 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private final int[] texExtra = new int[17];
     int texWhiteId() { return texWhite; }
     boolean lowTier() { return LOW_TIER; }
+    int quality() { return gs.graphicsQuality; }
+    // v7 perf: fog computed once per frame; everything past ~97% fog is culled (terrain, proxies)
+    private float fogStart = 110f, fogDens = 0.0016f;
+    float fogCullDist() { return fogStart + 3.5f / Math.max(1e-5f, fogDens); }
+    private void updateFog() {
+        float agl = Math.max(0f, camPos[1] - gs.groundY(camPos[0], camPos[2]));
+        int q = quality();
+        float qk = lowTier() ? 1.9f : (q <= 0 ? 1.8f : (q == 1 ? 1.3f : 1f));
+        fogStart = 110f + agl * 0.6f;
+        fogDens = 0.0016f * qk / (1f + agl / 90f);
+    }
     boolean isShadowPass() { return shadowPass; }
     int progStaticId() { return progStatic; }
     int progDepthStaticId() { return progDepthStatic; }
@@ -95,6 +106,13 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private GxAssets.AnimSet anims;
     private final GxAssets.GpuMesh[] guns = new GxAssets.GpuMesh[5];
     private GxAssets.GpuMesh jeep, pickup, wheel, palm, oak, crate;
+    // v7 Bharat Battle Royale meshes
+    private final GxAssets.GpuMesh[] vehMesh = new GxAssets.GpuMesh[VehicleTypes.COUNT];
+    private GxAssets.GpuMesh cwheel, rakBody, rakClub, stashChest, kioskMesh, grenadeMesh;
+    private final GxAssets.GpuMesh[] decoMesh = new GxAssets.GpuMesh[BigMap.DECO_COUNT];
+    private static final String[] DECO_FILES = {"hh_crypt", "hh_gravestone", "hh_grave_a", "hh_pumpkin_orange_jackolantern", "hh_post_skull",
+            "hh_lantern_standing", "hh_coffin", "hh_arch_gate", "hh_character_ghost", "hh_fence", "hh_fire_basket", null};
+    private float soldierScale = 1f, statueR = -1f, statueG, statueB;
     private GxAssets.GpuMesh boulder, barrel, medkit, ammo, glooOrb, glooWall, safeZone, muzzle, cube, ocean;
     private final GxAssets.GpuMesh[] vests = new GxAssets.GpuMesh[4];
     private final GxAssets.GpuMesh[] helmets = new GxAssets.GpuMesh[4];
@@ -141,9 +159,23 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         setEGLContextClientVersion(3);
         setEGLConfigChooser(new MsaaConfigChooser());
         if (LOW_TIER) getHolder().setFixedSize(640, 300);
+        else applyRenderScale(gs.graphicsQuality);
         setPreserveEGLContextOnPause(true);
         setRenderer(this);
         setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+    }
+
+    private int appliedQuality = -1;
+
+    /** v7 perf: render the 3D scene at a capped resolution (HUD stays native). Smooth 540p, Balanced 720p, Ultra 900p. */
+    public void applyRenderScale(int q) {
+        if (LOW_TIER) return;
+        appliedQuality = q;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int w = Math.max(dm.widthPixels, dm.heightPixels), h = Math.min(dm.widthPixels, dm.heightPixels);
+        int cap = q <= 0 ? 540 : (q == 1 ? 720 : 900);
+        if (h > cap) getHolder().setFixedSize(Math.round(w * cap / (float) h), cap);
+        else getHolder().setSizeFromLayout();
     }
 
     /** Tries 4x MSAA + 24-bit depth, then falls back gracefully. */
@@ -243,6 +275,24 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (palm == null) palm = GxAssets.fromMeshBuilder(MeshBuilder.buildTreeMesh());
         if (oak == null) oak = palm;
         if (crate == null) crate = GxAssets.fromMeshBuilder(MeshBuilder.buildSupplyCrateMesh());
+        for (int t = 0; t < VehicleTypes.COUNT; t++) {
+            vehMesh[t] = t == 0 ? jeep : (t == 1 ? pickup : GxAssets.loadStatic(am, "models/" + VehicleTypes.MESH[t] + ".gxm"));
+            if (vehMesh[t] == null) vehMesh[t] = jeep;
+        }
+        cwheel = GxAssets.loadStatic(am, "models/veh_cwheel.gxm");
+        if (cwheel == null) cwheel = wheel;
+        rakBody = GxAssets.loadStatic(am, "models/rakshas_body.gxm");
+        rakClub = GxAssets.loadStatic(am, "models/rakshas_club.gxm");
+        stashChest = GxAssets.loadStatic(am, "models/stash_chest.gxm");
+        kioskMesh = GxAssets.loadStatic(am, "models/shop_kiosk.gxm");
+        for (int i = 0; i < DECO_FILES.length; i++) if (DECO_FILES[i] != null) decoMesh[i] = GxAssets.loadStatic(am, "models/" + DECO_FILES[i] + ".gxm");
+        {
+            MeshBuilder gb = new MeshBuilder();
+            gb.addEllipsoid(0f, 0f, 0f, 0.075f, 0.095f, 0.075f, 8, 10, 0.24f, 0.30f, 0.16f);
+            gb.addCylinderY(0f, 0.08f, 0f, 0.03f, 0.03f, 0.05f, 8, 0.55f, 0.55f, 0.55f);
+            gb.addCylinderY(0.035f, 0.07f, 0f, 0.008f, 0.008f, 0.06f, 5, 0.75f, 0.68f, 0.30f);
+            grenadeMesh = GxAssets.fromMeshBuilder(gb.build());
+        }
 
         boulder = GxAssets.fromMeshBuilder(MeshBuilder.buildBoulderMesh());
         barrel = GxAssets.fromMeshBuilder(MeshBuilder.buildBarrelMesh());
@@ -354,6 +404,11 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         while (LOW_TIER && dt > 0.1f) { gs.update(0.1f); dt -= 0.1f; }   // emulator: keep real-time pace
 
         gs.update(dt);
+        if (!LOW_TIER && gs.graphicsQuality != appliedQuality) {
+            final int q = gs.graphicsQuality;
+            appliedQuality = q;
+            post(new Runnable() { @Override public void run() { applyRenderScale(q); } });
+        }
 
         synchronized (gs) {
             if (gs.mapDirty) {
@@ -451,6 +506,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         Matrix.invertM(invVP, 0, vpMat, 0);
         Matrix.invertM(invView, 0, viewMat, 0);
         camPos[0] = invView[12]; camPos[1] = invView[13]; camPos[2] = invView[14];
+        if (bigMap()) updateFog();
+        { float fx = -invView[8], fz = -invView[10]; float fl = (float) Math.sqrt(fx * fx + fz * fz); if (fl > 1e-3f) { camFwdX = fx / fl; camFwdZ = fz / fl; } }
         if (bigMap()) island.stream(camPos[0], camPos[2]);
 
         // ---- 1. Shadow map pass ----
@@ -541,11 +598,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (u[U_NRM] >= 0) GLES30.glUniform1i(u[U_NRM], 4);
         if (u[U_NRM1] >= 0) GLES30.glUniform1i(u[U_NRM1], 5);
         if (u[U_FOGP] >= 0) {
-            if (bigMap()) {
-                // thin the haze as the camera climbs so the island reads clearly from the plane
-                float agl = Math.max(0f, camPos[1] - gs.groundY(camPos[0], camPos[2]));
-                GLES30.glUniform2f(u[U_FOGP], 110f + agl * 0.6f, 0.0016f / (1f + agl / 90f));
-            }
+            if (bigMap()) GLES30.glUniform2f(u[U_FOGP], fogStart, fogDens);
             else GLES30.glUniform2f(u[U_FOGP], 32f, 0.011f);
         }
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
@@ -590,10 +643,16 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (gs.drivingVehicle != null) {
             GameState.Vehicle v = gs.drivingVehicle;
             float fx = (float) Math.sin(gs.yaw), fz = (float) Math.cos(gs.yaw);
-            float back = 5.6f;
-            float wallT = gs.raycastWorld3D(v.x, v.y + 1.6f, v.z, -fx, 0.22f, -fz, back, null);
+            int vt = VehicleTypes.clampType(v.type);
+            float back = VehicleTypes.CAM_BACK[vt] + Math.min(1.6f, Math.abs(v.speed) * 0.07f);
+            float up = VehicleTypes.CAM_UP[vt];
+            float wallT = gs.raycastWorld3D(v.x, v.y + up * 0.7f, v.z, -fx, 0.22f, -fz, back, null);
             float d = Math.max(1.8f, Math.min(back, wallT - 0.35f));
-            Matrix.setLookAtM(viewMat, 0, v.x - fx * d, v.y + 2.3f, v.z - fz * d, v.x + fx * 4f, v.y + 1.0f, v.z + fz * 4f, 0f, 1f, 0f);
+            float lookY = v.y + Math.max(1.0f, VehicleTypes.HEIGHT[vt] * 0.55f);
+            float ey = v.y + up;
+            float gmin = gs.groundY(v.x - fx * d, v.z - fz * d) + 0.8f;
+            if (ey < gmin) ey = gmin;
+            Matrix.setLookAtM(viewMat, 0, v.x - fx * d, ey, v.z - fz * d, v.x + fx * 4f, lookY, v.z + fz * 4f, 0f, 1f, 0f);
             return false;
         }
         float eyeY = gs.getPlayerEyeY();
@@ -679,11 +738,18 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
         for (int i = 0; i < gs.vehicles.size(); i++) {
             GameState.Vehicle v = gs.vehicles.get(i);
-            if (bigMap() && dist2(v.x, v.z, camPos[0], camPos[2]) > 400f * 400f) continue;
-            vehPitch = v.pitch; vehRoll = v.roll;
-            drawVehicle(v.type, v.x, v.y, v.z, v.yaw, v.wheelSpin, v.steer);
-            vehPitch = vehRoll = 0f;
+            if (bigMap() && dist2(v.x, v.z, camPos[0], camPos[2]) > 360f * 360f) continue;
+            if (shadowPass && dist2(v.x, v.z, focusX, focusZ) > 42f * 42f) continue;
+            vehPitch = v.pitch; vehRoll = v.roll + v.lean;
+            vehShade = v.wrecked ? 0.18f : (v.hp < v.maxHp * 0.25f ? 0.62f : 1f);
+            vehTint = v.tint;
+            float vy = v.y;
+            drawVehicle(v.type, v.x, vy, v.z, v.yaw, v.wheelSpin, v.steer);
+            vehPitch = vehRoll = 0f; vehShade = 1f; vehTint = 0f;
         }
+
+        // v7: Rakshas bosses, hidden stashes, shop terminals, landmark deco, grenades
+        drawV7Solids(focusX, focusZ);
 
         if (!shadowPass) drawPickups();
 
@@ -703,7 +769,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             drawSoldier(0, gs.posX, gs.posY - (swim ? 0.95f : 0f), gs.posZ, bodyYaw, gs.airPhase != GameState.AIR_NONE ? 0f : gs.pitch,
                     gs.playerSpeedBlend, gs.isSprinting, gs.crouchBlend, gs.onGround || swim, gs.playerAnimPhase,
                     gs.currentWeapon, gs.weaponRecoil, gs.muzzleTimer > 0f, false, 0f, ads);
-            if (gs.airPhase == GameState.AIR_CHUTE && gs.br != null) drawChuteAt(gs.posX, gs.posY, gs.posZ, gs.bodyYaw, gs.br.chuteBlend);
+            if (gs.airPhase == GameState.AIR_CHUTE && gs.br != null) drawChuteAt(gs.posX, gs.posY, gs.posZ, gs.bodyYaw, gs.br.chuteBlend, gs.chuteSkin);
             poseProne = 0f;
             poseAir = 0;
         }
@@ -724,7 +790,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             drawSoldier(skin, e.x, e.visualY, e.z, e.yaw, e.aimPitch, e.speedBlend, e.speedBlend > 0.8f,
                     e.crouchBlend, true, e.animPhase, e.weaponType, e.recoilKick, e.muzzleFlash > 0f,
                     e.hurtFlash > 0f, e.alive ? 0f : Math.max(0.001f, e.deathAnim), ads);
-            if (e.airPhase == GameState.AIR_CHUTE) drawChuteAt(e.x, e.visualY, e.z, e.yaw, 1f);
+            if (e.airPhase == GameState.AIR_CHUTE) drawChuteAt(e.x, e.visualY, e.z, e.yaw, 1f, (i * 7 + 3) % IslandRenderer.CHUTE_SKINS);
             poseAir = 0;
         }
 
@@ -744,6 +810,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE);
         GLES30.glDepthMask(false);
         for (int i = 0; i < gs.tracers.size(); i++) drawTracer(gs.tracers.get(i));
+        drawV7Translucent();
         for (int i = 0; i < gs.particles.size(); i++) {
             GameState.Particle pt = gs.particles.get(i);
             float a = Math.max(0f, pt.life / pt.maxLife);
@@ -860,14 +927,23 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
     }
 
-    private void drawChuteAt(float x, float y, float z, float yaw, float open) {
+    private void drawChuteAt(float x, float y, float z, float yaw, float open) { drawChuteAt(x, y, z, yaw, open, 0); }
+
+    private void drawChuteAt(float x, float y, float z, float yaw, float open, int skin) {
         if (island == null || island.chute == null || open < 0.05f) return;
+        GxAssets.GpuMesh m = island.chuteSkins[Math.max(0, Math.min(IslandRenderer.CHUTE_SKINS - 1, skin))];
+        if (m == null) m = island.chute;
+        // inflation: canopy snaps open with an overshoot, then breathes
+        float e = open >= 1f ? 1f : 1f - (float) Math.pow(1f - open, 3) + (float) Math.sin(open * Math.PI) * 0.12f;
+        float breathe = 1f + (float) Math.sin(gs.clock * 2.2f + x) * 0.015f;
         Matrix.setIdentityM(modelMat, 0);
-        Matrix.translateM(modelMat, 0, x, y + 1.0f + 4.6f * open, z);
+        Matrix.translateM(modelMat, 0, x, y + 1.0f + 5.0f * e, z);
         Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(yaw), 0f, 1f, 0f);
         Matrix.rotateM(modelMat, 0, (float) Math.sin(gs.clock * 1.3f + x) * 4f, 0f, 0f, 1f);
-        Matrix.scaleM(modelMat, 0, 0.3f + 0.7f * open, 0.4f + 0.6f * open, 0.3f + 0.7f * open);
-        drawStatic(island.chute, texWhite, modelMat, 1f, 1f, 1f, 1f, 0f, 0.25f, 0.15f, 0);
+        Matrix.rotateM(modelMat, 0, -6f + (float) Math.sin(gs.clock * 0.9f + z) * 2f, 1f, 0f, 0f);
+        Matrix.scaleM(modelMat, 0, (0.3f + 0.7f * e) * breathe, 0.4f + 0.6f * e, (0.3f + 0.7f * e) * breathe);
+        float glow = skin == 3 ? 0.35f : (skin == 4 ? 0.18f : (skin == 1 ? 0.08f : 0f));
+        drawStatic(m, texWhite, modelMat, 1f, 1f, 1f, 1f, glow, skin == 1 ? 0.9f : 0.3f, 0.25f, 0);
     }
 
     /** 4x3 stone blocks; each column erupts with a stagger, overshoots and settles (scary rise). */
@@ -902,10 +978,20 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         Matrix.scaleM(modelMat, 0, 1f, Math.max(0.02f, gw.deployScale), 1f);
     }
 
+    private static final float PICKUP_DRAW_R = 70f;
+    private float camFwdX = 0f, camFwdZ = 1f;
+
     private void drawPickups() {
         for (int i = 0; i < gs.pickups.size(); i++) {
             GameState.Pickup p = gs.pickups.get(i);
             if (!p.active) continue;
+            if (bigMap()) {
+                // v7 perf: ~2000 loot items on Erangel - only draw what is near and in front of the camera
+                float pdx = p.x - camPos[0], pdz = p.z - camPos[2];
+                float pd2 = pdx * pdx + pdz * pdz;
+                if (pd2 > PICKUP_DRAW_R * PICKUP_DRAW_R) continue;
+                if (pd2 > 36f && (pdx * camFwdX + pdz * camFwdZ) < -0.3f * (float) Math.sqrt(pd2)) continue;
+            }
             float bob = (float) Math.sin(p.spin * 2.1f) * 0.07f;
             Matrix.setIdentityM(modelMat, 0);
             Matrix.translateM(modelMat, 0, p.x, p.y + 0.10f + bob, p.z);
@@ -937,26 +1023,260 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     // ================================================================ VEHICLES
     private float vehPitch, vehRoll;
 
+    private float vehShade = 1f, vehTint = 0f;
+
     private void drawVehicle(int type, float x, float y, float z, float yaw, float spin, float steer) {
+        int t = VehicleTypes.clampType(type);
         Matrix.setIdentityM(charRoot, 0);
         Matrix.translateM(charRoot, 0, x, y, z);
         Matrix.rotateM(charRoot, 0, (float) Math.toDegrees(yaw), 0f, 1f, 0f);
         if (vehPitch != 0f) Matrix.rotateM(charRoot, 0, -(float) Math.toDegrees(vehPitch), 1f, 0f, 0f);
         if (vehRoll != 0f) Matrix.rotateM(charRoot, 0, (float) Math.toDegrees(vehRoll), 0f, 0f, 1f);
-        drawStatic(type == 0 ? jeep : pickup, texWhite, charRoot, 1f, 1f, 1f, 1f, 0f, 0.85f, 0.2f, 0);
-        float wx = (type == 0) ? 0.82f : 0.86f;
-        float wzF = (type == 0) ? 1.10f : 1.25f;
-        float wzR = (type == 0) ? -1.05f : -1.20f;
-        float[][] wp = {{-wx, wzF, 1f}, {wx, wzF, 1f}, {-wx, wzR, 0f}, {wx, wzR, 0f}};
-        for (int i = 0; i < 4; i++) {
-            Matrix.setIdentityM(tmpMat, 0);
-            Matrix.translateM(tmpMat, 0, wp[i][0], 0.41f, wp[i][1]);
-            if (wp[i][2] > 0.5f) Matrix.rotateM(tmpMat, 0, -steer * 26f, 0f, 1f, 0f);
-            Matrix.rotateM(tmpMat, 0, (float) Math.toDegrees(spin), 1f, 0f, 0f);
-            if (wp[i][0] > 0f) Matrix.scaleM(tmpMat, 0, -1f, 1f, 1f);
-            Matrix.multiplyMM(modelMat, 0, charRoot, 0, tmpMat, 0);
-            drawStatic(wheel, texWhite, modelMat, 1f, 1f, 1f, 1f, 0f, 0.3f, 0f, 0);
+        // subtle per-vehicle paint variation (seeded) + damage / wreck darkening
+        float sh = vehShade;
+        float vr = sh, vg = sh, vb = sh;
+        if (vehTint != 0f && sh > 0.5f) {
+            float k = vehTint;
+            vr *= 0.92f + 0.16f * frac(k * 3.1f); vg *= 0.92f + 0.16f * frac(k * 5.3f); vb *= 0.92f + 0.16f * frac(k * 7.7f);
         }
+        float spec = sh < 0.5f ? 0.05f : (t == VehicleTypes.TANK || t == VehicleTypes.ARMORED ? 0.35f : 0.85f);
+        GxAssets.GpuMesh body = vehMesh[t] != null ? vehMesh[t] : jeep;
+        drawStatic(body, texWhite, charRoot, vr, vg, vb, 1f, 0f, spec, 0.2f, 0);
+        // emergency light bar flash
+        if (!shadowPass && VehicleTypes.canSiren(t) && sh > 0.5f && ((int) (gs.clock * 4f) & 1) == 0 && muzzle != null) {
+            Matrix.setIdentityM(tmpMat, 0);
+            Matrix.translateM(tmpMat, 0, ((int) (gs.clock * 8f) & 1) == 0 ? 0.35f : -0.35f, VehicleTypes.HEIGHT[t] + 0.05f, t == VehicleTypes.AMBULANCE ? 1.6f : -0.1f);
+            Matrix.scaleM(tmpMat, 0, 1.6f, 1.6f, 1.6f);
+            Matrix.multiplyMM(modelMat, 0, charRoot, 0, tmpMat, 0);
+            boolean red = ((int) (gs.clock * 8f) & 1) == 0;
+            drawStatic(muzzle, texWhite, modelMat, red ? 1f : 0.2f, 0.15f, red ? 0.15f : 1f, 1f, 1f, 0f, 0f, 0);
+        }
+        int wm = VehicleTypes.WHEEL_MESH[t];
+        if (wm < 0) return;
+        float[][] wp = VehicleTypes.WHEELS[t];
+        GxAssets.GpuMesh wmesh = wm == 1 ? cwheel : wheel;
+        float base = wm == 1 ? 1f : 0.41f;
+        float ww = VehicleTypes.WHEEL_W[t];
+        for (int i = 0; i < wp.length; i++) {
+            float wx = wp[i][0], wy = wp[i][1], wz = wp[i][2], r = wp[i][3];
+            float sc = r / base;
+            Matrix.setIdentityM(tmpMat, 0);
+            Matrix.translateM(tmpMat, 0, wx, wy, wz);
+            if (wz > 0f) Matrix.rotateM(tmpMat, 0, -steer * (VehicleTypes.isTwoWheel(t) ? 18f : 26f), 0f, 1f, 0f);
+            Matrix.rotateM(tmpMat, 0, (float) Math.toDegrees(spin * 0.41f / Math.max(0.2f, r)), 1f, 0f, 0f);
+            float sx = (wm == 1 ? sc * ww * 0.35f : sc * ww);
+            if (wx > 0f) sx = -sx;
+            Matrix.scaleM(tmpMat, 0, sx, sc, sc);
+            Matrix.multiplyMM(modelMat, 0, charRoot, 0, tmpMat, 0);
+            drawStatic(wmesh, texWhite, modelMat, sh, sh, sh, 1f, 0f, 0.3f, 0f, 0);
+        }
+    }
+
+    private static float frac(float v) { return v - (float) Math.floor(v); }
+
+    // ================================================================ v7 RENDERING
+    private void drawV7Solids(float focusX, float focusZ) {
+        float cx = camPos[0], cz = camPos[2];
+        // ---- Rakshas bosses ----
+        if (gs.rakshas != null && rakBody != null) {
+            for (int i = 0; i < gs.rakshas.mons.size(); i++) {
+                Rakshas.Mon m = gs.rakshas.mons.get(i);
+                if (dist2(m.x, m.z, cx, cz) > 420f * 420f) continue;
+                if (shadowPass && dist2(m.x, m.z, focusX, focusZ) > 50f * 50f) continue;
+                float fall = m.alive ? 0f : Math.min(1f, m.deathT / 1.3f);
+                float sink = m.alive ? 0f : Math.max(0f, m.deathT - 3f) * 1.2f;
+                float walk = m.alive ? (float) Math.sqrt(m.vx * m.vx + m.vz * m.vz) : 0f;
+                float stomp = (float) Math.abs(Math.sin(m.bob * 2.6f)) * Math.min(1f, walk * 0.25f) * 0.18f;
+                Matrix.setIdentityM(charRoot, 0);
+                Matrix.translateM(charRoot, 0, m.x, m.y + stomp - sink, m.z);
+                Matrix.rotateM(charRoot, 0, (float) Math.toDegrees(m.yaw), 0f, 1f, 0f);
+                if (fall > 0f) Matrix.rotateM(charRoot, 0, -fall * fall * 84f, 1f, 0f, 0f);
+                Matrix.rotateM(charRoot, 0, (float) Math.sin(m.bob * 1.3f) * 2.5f, 0f, 0f, 1f);
+                float h = m.hurt > 0f ? 1.9f : 1f;
+                float rage = gs.rakshas.clock % 0.5f < 0.25f && m.state == Rakshas.WINDUP ? 1.25f : 1f;
+                drawStatic(rakBody, texWhite, charRoot, h * rage, h * (m.hurt > 0f ? 0.55f : 1f), h * (m.hurt > 0f ? 0.5f : 1f), 1f,
+                        m.hurt > 0f ? 0.35f : 0f, 0.35f, 0.55f, 0);
+                if (rakClub != null) {
+                    float ang = m.swing >= 0f ? -m.swing * 115f : -m.swing * 70f;
+                    Matrix.setIdentityM(tmpMat, 0);
+                    Matrix.translateM(tmpMat, 0, 1.377f, 1.107f, 0.734f);
+                    Matrix.rotateM(tmpMat, 0, ang, 1f, 0f, 0f);
+                    Matrix.translateM(tmpMat, 0, -1.377f, -1.107f, -0.734f);
+                    Matrix.multiplyMM(modelMat, 0, charRoot, 0, tmpMat, 0);
+                    drawStatic(rakClub, texWhite, modelMat, h, h, h, 1f, 0f, 0.45f, 0.2f, 0);
+                }
+            }
+        }
+        // ---- hidden stashes ----
+        if (stashChest != null) {
+            for (int i = 0; i < gs.stashes.size(); i++) {
+                GameState.Stash st = gs.stashes.get(i);
+                float d2 = dist2(st.x, st.z, cx, cz);
+                if (d2 > 85f * 85f) continue;
+                if (shadowPass && dist2(st.x, st.z, focusX, focusZ) > 30f * 30f) continue;
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, st.x, st.y, st.z);
+                Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(st.yaw), 0f, 1f, 0f);
+                if (st.opened) {
+                    drawStatic(stashChest, texWhite, modelMat, 0.45f, 0.42f, 0.40f, 1f, 0f, 0.1f, 0f, 0);
+                } else {
+                    float pulse = 0.08f + 0.08f * (float) Math.sin(gs.clock * 3f + i);
+                    float gl = st.tier >= 2 ? 1.12f : 1f;
+                    drawStatic(stashChest, texWhite, modelMat, gl, gl, st.tier >= 2 ? 0.9f : 1f, 1f, pulse, 0.8f, 0.6f, 0);
+                }
+            }
+        }
+        // ---- shop terminals ----
+        if (kioskMesh != null) {
+            for (int i = 0; i < gs.kiosks.size(); i++) {
+                GameState.Kiosk k = gs.kiosks.get(i);
+                if (dist2(k.x, k.z, cx, cz) > 320f * 320f) continue;
+                if (shadowPass && dist2(k.x, k.z, focusX, focusZ) > 40f * 40f) continue;
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, k.x, k.y, k.z);
+                Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(k.yaw), 0f, 1f, 0f);
+                drawStatic(kioskMesh, texWhite, modelMat, 1f, 1f, 1f, 1f, 0.12f, 0.6f, 0.35f, 0);
+            }
+        }
+        // ---- landmark deco (haunted house, statue) ----
+        Level.MapDef map = gs.map;
+        if (map != null && map.deco != null) {
+            for (int i = 0; i < map.deco.size(); i++) {
+                float[] d = map.deco.get(i);
+                int id = (int) d[0];
+                float dd = dist2(d[1], d[3], cx, cz);
+                if (dd > (id == BigMap.DECO_STATUE ? 900f * 900f : 260f * 260f)) continue;
+                if (shadowPass && dist2(d[1], d[3], focusX, focusZ) > 46f * 46f) continue;
+                if (id == BigMap.DECO_GHOST) continue;     // translucent pass
+                if (id == BigMap.DECO_STATUE) {
+                    soldierScale = d[5];
+                    statueR = 1.65f; statueG = 1.28f; statueB = 0.42f;
+                    drawSoldier(0, d[1], d[2], d[3], d[4], 0.05f, 0f, false, 0f, true, 0.4f, GameState.W_SCAR, 0f, false, false, 0f, 1f);
+                    soldierScale = 1f; statueR = -1f;
+                    continue;
+                }
+                GxAssets.GpuMesh mm = id >= 0 && id < decoMesh.length ? decoMesh[id] : null;
+                if (mm == null) continue;
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, d[1], d[2], d[3]);
+                Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(d[4]), 0f, 1f, 0f);
+                if (d[5] != 1f) Matrix.scaleM(modelMat, 0, d[5], d[5], d[5]);
+                float glow = (id == BigMap.DECO_PUMPKIN || id == BigMap.DECO_LANTERN) ? 0.35f : 0f;
+                drawStatic(mm, texWhite, modelMat, 1f, 1f, 1f, 1f, glow, 0.2f, 0.25f, 0);
+            }
+        }
+        // ---- live grenades ----
+        if (grenadeMesh != null && !shadowPass) {
+            for (int i = 0; i < gs.grenades.size(); i++) {
+                GameState.Grenade g = gs.grenades.get(i);
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, g.x, g.y, g.z);
+                Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(g.spin), 1f, 0.3f, 0f);
+                Matrix.scaleM(modelMat, 0, 1.5f, 1.5f, 1.5f);
+                if (g.type == 0) drawStatic(grenadeMesh, texWhite, modelMat, 1f, 1f, 1f, 1f, 0f, 0.5f, 0.3f, 0);
+                else drawStatic(grenadeMesh, texWhite, modelMat, 1.9f, 1.9f, 2.1f, 1f, 0f, 0.5f, 0.3f, 0);
+            }
+        }
+    }
+
+    private void drawV7Translucent() {
+        if (island == null || island.smokePuff == null) return;
+        GxAssets.GpuMesh puff = island.smokePuff;
+        // additive: explosion fireballs, fire baskets, rakshas embers glow
+        for (int i = 0; i < gs.blasts.size(); i++) {
+            float[] b = gs.blasts.get(i);
+            float age = b[4] / 0.9f, r = b[3];
+            float fade = 1f - age;
+            // short white-hot flash core
+            if (age < 0.25f) {
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, b[0], b[1] + 0.8f, b[2]);
+                float fs = r * (0.10f + age * 0.6f);
+                Matrix.scaleM(modelMat, 0, fs, fs, fs);
+                drawStatic(puff, texWhite, modelMat, 0.9f, 0.75f, 0.45f, (0.25f - age) * 3f, 1f, 0f, 0f, 0);
+            }
+            // rolling orange fireball lobes
+            for (int k = 0; k < 6; k++) {
+                float a = k * 1.047f + b[0];
+                float off = r * (0.12f + 0.22f * age);
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, b[0] + (float) Math.sin(a) * off, b[1] + 0.5f + age * r * 0.30f + (k % 2) * 0.35f, b[2] + (float) Math.cos(a) * off);
+                float sz = r * (0.08f + 0.20f * (float) Math.sqrt(age));
+                Matrix.scaleM(modelMat, 0, sz, sz * 0.9f, sz);
+                drawStatic(puff, texWhite, modelMat, 0.85f, 0.32f + 0.2f * fade, 0.05f, 0.55f * fade * fade, 1f, 0f, 0f, 0);
+            }
+        }
+        if (gs.map != null && gs.map.deco != null) {
+            for (int i = 0; i < gs.map.deco.size(); i++) {
+                float[] d = gs.map.deco.get(i);
+                if ((int) d[0] != BigMap.DECO_FIRE || dist2(d[1], d[3], camPos[0], camPos[2]) > 160f * 160f) continue;
+                for (int k = 0; k < 4; k++) {
+                    float ph = (gs.clock * 1.6f + k * 0.25f + i * 0.13f) % 1f;
+                    Matrix.setIdentityM(modelMat, 0);
+                    Matrix.translateM(modelMat, 0, d[1] + (float) Math.sin(k * 2.3f + gs.clock * 3f) * 0.12f, d[2] + 0.75f + ph * 1.1f, d[3]);
+                    float sz = 0.32f * (1f - ph * 0.7f);
+                    Matrix.scaleM(modelMat, 0, sz, sz * 1.5f, sz);
+                    drawStatic(puff, texWhite, modelMat, 1f, 0.45f + 0.3f * (1f - ph), 0.08f, 1f - ph, 1f, 0f, 0f, 0);
+                }
+            }
+        }
+        // alpha: smoke grenades (thick white clouds), wreck smoke, ghosts
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA);
+        for (int i = 0; i < gs.blasts.size(); i++) {
+            float[] b = gs.blasts.get(i);
+            float age = b[4] / 0.9f, r = b[3];
+            if (age < 0.15f) continue;
+            for (int k = 0; k < 5; k++) {
+                float a = k * 1.26f + b[2];
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, b[0] + (float) Math.sin(a) * r * 0.25f, b[1] + 1f + age * r * 0.6f + k * 0.4f, b[2] + (float) Math.cos(a) * r * 0.25f);
+                float sz = r * (0.12f + 0.28f * age);
+                Matrix.scaleM(modelMat, 0, sz, sz, sz);
+                drawStatic(puff, texWhite, modelMat, 0.16f, 0.14f, 0.13f, 0.55f * (1f - age), 0.4f, 0f, 0f, 0);
+            }
+        }
+        for (int i = 0; i < gs.smokes.size(); i++) {
+            GameState.SmokeCloud c = gs.smokes.get(i);
+            if (dist2(c.x, c.z, camPos[0], camPos[2]) > 300f * 300f) continue;
+            float grow = Math.min(1f, (c.maxLife - c.life) / 2.5f);
+            float fade = Math.min(1f, c.life / 3f);
+            float R = c.radius * (0.35f + 0.65f * grow);
+            for (int k = 0; k < 14; k++) {
+                float a = k * 2.399f, rr = R * (0.15f + 0.55f * ((k * 37) % 10) / 10f);
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, c.x + (float) Math.sin(a + gs.clock * 0.05f) * rr, c.y + 0.6f + (k % 4) * R * 0.18f, c.z + (float) Math.cos(a + gs.clock * 0.05f) * rr);
+                float sz = R * (0.48f + 0.08f * (k % 3));
+                Matrix.scaleM(modelMat, 0, sz, sz * 0.85f, sz);
+                float g0 = 0.86f + 0.04f * (k % 3);
+                drawStatic(puff, texWhite, modelMat, g0, g0, g0 + 0.02f, 0.62f * fade, 0.55f, 0f, 0f, 0);
+            }
+        }
+        for (int i = 0; i < gs.vehicles.size(); i++) {
+            GameState.Vehicle v = gs.vehicles.get(i);
+            if (v.burn <= 0f && !v.wrecked) continue;
+            if (dist2(v.x, v.z, camPos[0], camPos[2]) > 220f * 220f) continue;
+            for (int k = 0; k < 6; k++) {
+                float ph = (gs.clock * 0.3f + k / 6f + i * 0.17f) % 1f;
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, v.x + ph * 1.5f, v.y + 1.2f + ph * 9f, v.z + (float) Math.sin(k + gs.clock * 0.4f) * ph);
+                float sz = 0.6f + ph * 2.4f;
+                Matrix.scaleM(modelMat, 0, sz, sz, sz);
+                drawStatic(puff, texWhite, modelMat, 0.12f, 0.11f, 0.10f, 0.5f * (1f - ph), 0.6f, 0f, 0f, 0);
+            }
+        }
+        if (gs.map != null && gs.map.deco != null && decoMesh[BigMap.DECO_GHOST] != null) {
+            for (int i = 0; i < gs.map.deco.size(); i++) {
+                float[] d = gs.map.deco.get(i);
+                if ((int) d[0] != BigMap.DECO_GHOST || dist2(d[1], d[3], camPos[0], camPos[2]) > 200f * 200f) continue;
+                float t = gs.clock * 0.35f + d[4];
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, d[1] + (float) Math.sin(t) * 5f, d[2] + (float) Math.sin(t * 2.3f) * 0.5f, d[3] + (float) Math.cos(t * 0.8f) * 4f);
+                Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(t + 1.57f), 0f, 1f, 0f);
+                float a = 0.35f + 0.25f * (float) Math.sin(gs.clock * 2.1f + i);
+                drawStatic(decoMesh[BigMap.DECO_GHOST], texWhite, modelMat, 0.8f, 0.95f, 1.1f, a, 0.6f, 0f, 0.8f, 0);
+            }
+        }
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE);
     }
 
     // ================================================================ SKINNED SOLDIER + ANIMATION BLENDING
@@ -976,8 +1296,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         Matrix.setIdentityM(charRoot, 0);
         Matrix.translateM(charRoot, 0, x, y, z);
         Matrix.rotateM(charRoot, 0, (float) Math.toDegrees(yaw), 0f, 1f, 0f);
+        if (soldierScale != 1f) Matrix.scaleM(charRoot, 0, soldierScale, soldierScale, soldierScale);
 
         float tr = hurt ? 1.55f : 1f, tg = hurt ? 0.62f : 1f, tb = hurt ? 0.62f : 1f;
+        if (statueR > 0f) { tr = statueR; tg = statueG; tb = statueB; }
         drawSkinned(charRoot, charTex[Math.max(0, Math.min(3, skin))], tr, tg, tb);
 
         // Weapon locked to skeleton socket (hidden while skydiving / under canopy)

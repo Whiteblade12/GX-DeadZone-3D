@@ -1,22 +1,63 @@
-# GX Dead Zone v6.0: Erangel-X Battlegrounds 3D
+# Bharat Battle Royale by GX Studio (v7.0)
 
 A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by **GX Studio**, inspired by Free Fire and BGMI.
 
-- Pure Java. The APK is self-contained (about 54 MB), so all maps, models, animations, textures, music and SFX ship inside it with no runtime downloads.
+- Pure Java. The APK is self-contained (about 60 MB), so all maps, models, animations, textures, music and SFX ship inside it with no runtime downloads.
 
-| Lobby | Loading |
+| Lobby | Gold Royale lucky draw |
 |---|---|
-| ![lobby](screenshots/v6_lobby.jpg) | ![loading](screenshots/v6_loading.jpg) |
-| **Plane over Erangel-X** | **Freefall** |
-| ![plane](screenshots/v6_plane.jpg) | ![freefall](screenshots/v6_freefall.jpg) |
-| **Parachute** | **FF-style scope** |
-| ![chute](screenshots/v6_parachute.jpg) | ![scope](screenshots/v6_scope.jpg) |
-| **GX Shield Wall** | **Mode select** |
-| ![shield](screenshots/v6_shield_wall.jpg) | ![modes](screenshots/v6_modes.jpg) |
-| **HUD layout editor** | **LAN party** |
-| ![hud](screenshots/v6_hud_editor.jpg) | ![lan](screenshots/v6_lan.jpg) |
+| ![lobby](screenshots/v7_lobby.jpg) | ![gold royale](screenshots/v7_gold_royale.jpg) |
+| **Rakshas at the Bhoot Bangla** | **Rakshas awakens (boss bar)** |
+| ![rakshas](screenshots/v7_rakshas_bhoot_bangla.jpg) | ![awaken](screenshots/v7_rakshas_awakens.jpg) |
+| **Premium parachute** | **Haunted graveyard** |
+| ![chute](screenshots/v7_premium_chute.jpg) | ![graveyard](screenshots/v7_graveyard.jpg) |
+| **GX Shop terminal (Pochinki)** | **Vehicles: city bus** |
+| ![shop](screenshots/v7_gx_shop_kiosk.jpg) | ![bus](screenshots/v7_vehicles_bus.jpg) |
+| **Smoke grenade** | **Map: shops and landmarks** |
+| ![smoke](screenshots/v7_smoke_grenade.jpg) | ![map](screenshots/v7_map_landmarks.jpg) |
 
-## What's new in v6.0
+## What's new in v7.0: Bharat Battle Royale
+
+### Erangel gets wild
+- **2 Rakshas bosses:** Indian mythic demons (Maha-Rakshas Kumbh and Rakshas Raktabeej), 4.6 m tall with spiked clubs.
+  - They awaken at random spots 2 minutes into the match with a roar and a screen-wide warning.
+  - They hunt the player and bots, wind up ground-smashing club attacks and leap across the map.
+  - They smash vehicles and shield walls.
+  - Each has a boss HP bar and a minimap marker. Killing one pays **+250 gold**.
+- **196 vehicles across 15 types:**
+  - 4x4 jeep, pickup, car, sports car, kaali-peeli taxi, police car, ambulance (with flashing light bars).
+  - Truck, bus, tempo (auto-rickshaw), cycle, motorcycle, armored monster, **battle tank** (with a cannon), **speed boat**.
+  - Placement: parked in every town and along the roads, tanks and armored trucks at the military base and prison, and boats on the coast.
+- **Vehicle physics:**
+  - Oriented-box collision; two-wheelers lean and boats bob.
+  - Damaged vehicles smoke. Destroyed ones explode into burnt-out wrecks.
+- **Money and shops:**
+  - **Coins** come from kills (+40, or +60 for a headshot), ground coin loot and hidden stashes.
+  - Spend them at the **GX Shop terminal** in every town on guns, ammo, medkits, Lv.3 armor, shield walls, grenades, vehicles (motorcycle up to a battle tank) and **airdrop calls**.
+- **Hidden stashes:** glowing treasure chests tucked beside trees and rocks around every POI, with common, rare and legendary tiers.
+- **Frag and smoke grenades:** a throw button with a frag/smoke swap. Grenades bounce and roll. Frags explode with falloff damage. Smoke makes a thick cloud that blocks bot line of sight.
+- **New landmarks:**
+  - **Bhoot Bangla:** a haunted dark-brick mansion with a graveyard, crypt, coffins, skull posts, jack-o'-lanterns, fire baskets, floating ghosts and legendary stashes.
+  - **GX Victory Statue:** a 16 m golden soldier on a hill with an AWM at its feet.
+- **Starting kit:** every Erangel drop starts with **10 shield walls, 5 medkits, 2 frags and 2 smokes**.
+- **More ground loot:** nearly every building spot has gear, often with ammo and a bonus item, and more loot lies on the streets of every POI.
+
+### Lobby
+- **Gold Royale lucky draw:** spin the 8-slot prize ring for 100 gold to win premium parachutes or gold. A wardrobe lets you equip any parachute you own.
+- **Gold** is earned every match: coins earned / 4, + 15 per kill, + 300 for a win (60 otherwise), + 250 per Rakshas.
+- **Premium parachutes:** a new 13-cell ram-air canopy with airfoil thickness, ribs, stabilisers, cascaded lines and risers, and an inflation overshoot.
+  - 5 skins: GX Classic, Royal Gold, Tiranga, Neon Cyber and Rakshas Inferno.
+
+### Fixes and feel
+- **Joystick:** dragging left now moves left (the inverted strafe is fixed). Direction changes are smoother.
+- **Erangel lag:** lots of work went into frame time:
+  - **Render scale:** adaptive resolution with 540, 720 and 900 tiers.
+  - **Culling:** distance and frustum culling for loot, vehicles and shadows. Terrain and far building proxies past the fog are culled, and low/medium quality uses a denser fog.
+  - **Quality tiers:** vegetation tiers by quality, and normal maps only on high.
+  - **CPU savings:** fog uniforms are computed once per frame, and distant bot AI is time-sliced.
+- **Branding:** the game is now **Bharat Battle Royale by GX Studio**, with the GX Studio logo on the loading screen too.
+
+## v6.0 features (still included)
 
 ### Erangel-X: a 4 × 4 km streamed island with 100 players
 - **Terrain:** a 4096² heightmapped terrain with hills, a river, lakes and a warped coastline, plus 2 bridges and a road network.

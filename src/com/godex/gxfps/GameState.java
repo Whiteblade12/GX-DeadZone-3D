@@ -43,6 +43,7 @@ public class GameState {
     public static final float[] SCOPE_FOV  = {50f,   52f,   46f,   36f,   17f}; // 17 deg = 4x Sniper!
 
     public static class Enemy {
+        public float aiAcc;            // v7: accumulated dt for throttled far AI
         public int type;              // 0=Rusher(MP40), 1=Striker(SCAR), 2=Breacher(M1887), 3=Elite(SCAR/AWM)
         public int weaponType;        // 1..4 real 3D firearm held in both hands!
         public float x, y, z;
@@ -99,6 +100,13 @@ public class GameState {
         public float wheelSpin;       // radians
         public float pitch, roll;     // v6: terrain-aligned body attitude
         public float hp = 400f, maxHp = 400f;
+        public float lean;            // v7: two-wheeler lean / boat roll (radians)
+        public float cannonCd;        // v7: tank cannon cooldown
+        public float turretYaw;       // v7: tank turret (relative)
+        public float bob;             // v7: boat bobbing phase
+        public float tint;            // v7: random paint variation seed
+        public boolean wrecked;       // v7: burnt-out shell
+        public float burn;            // v7: smoke timer once badly damaged
     }
 
     public static class GlooWall {
@@ -117,7 +125,56 @@ public class GameState {
         public float respawnTimer;
         public float spin;
         public boolean premium;        // airdrop loot (golden glow)
+        public int value;              // v7: coin amount for PK_COIN
     }
+
+    // ================================================================ v7 BHARAT BATTLE ROYALE SYSTEMS
+    public static class Grenade {
+        public int type;               // 0 frag, 1 smoke
+        public float x, y, z, vx, vy, vz, fuse, spin;
+        public boolean resting;
+        public boolean byPlayer = true;
+    }
+    public static class SmokeCloud {
+        public float x, y, z, life, maxLife = 20f, radius;
+    }
+    public static class Stash {
+        public float x, y, z, yaw;
+        public int tier;
+        public boolean opened;
+    }
+    public static class Kiosk {
+        public float x, y, z, yaw;
+    }
+    public final List<Grenade> grenades = new ArrayList<Grenade>();
+    public final List<SmokeCloud> smokes = new ArrayList<SmokeCloud>();
+    public final List<Stash> stashes = new ArrayList<Stash>();
+    public final List<Kiosk> kiosks = new ArrayList<Kiosk>();
+    public Rakshas rakshas;
+    // QA hook (adb intent extras qa_x / qa_z / qa_rak): ground drop at a spot, early Rakshas near the player
+    public static float qaX = -1f, qaZ = -1f, qaYaw = 0f;
+    public static boolean qaRak = false;
+    public int coins = 0, fragCount = 0, smokeCount = 0, grenadeMode = 0;
+    public int coinsEarnedTotal = 0;
+    public float coinFlash = 0f;
+    public Stash nearStash;
+    public Kiosk nearKiosk;
+    public boolean shopOpen = false;
+    public float shopMsgT = 0f;
+    public String shopMsg = "";
+    public int gold = 1000;            // persistent lobby currency (Gold Royale)
+    public int chuteSkin = 0;          // equipped parachute skin
+    public int ownedSkins = 1;         // bitmask
+    public int lastGoldAward = 0;
+    public static final int GLOO_CAP = 20, MED_CAP = 10, FRAG_CAP = 8, SMOKE_CAP = 6;
+
+    /** Shop catalogue: {name, price, kind, arg}. kind: 0 weapon, 1 ammo, 2 med, 3 vest, 4 helmet, 5 walls, 6 frag, 7 smoke, 8 vehicle, 9 airdrop */
+    public static final String[] SHOP_NAMES = {"SCAR ASSAULT RIFLE", "AWM SNIPER", "MP40 SMG", "M1887 SHOTGUN", "AMMO CRATE", "MEDKIT x2",
+            "LV.3 ARMOR VEST", "LV.3 HELMET", "SHIELD WALL x3", "FRAG GRENADE x2", "SMOKE GRENADE x2",
+            "MOTORCYCLE", "4x4 JEEP", "SPORTS CAR", "BATTLE TANK", "CALL AIRDROP"};
+    public static final int[] SHOP_PRICE = {300, 650, 200, 220, 80, 120, 380, 320, 180, 160, 100, 380, 450, 650, 2500, 1200};
+    public static final int[] SHOP_KIND = {0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8, 8, 9};
+    public static final int[] SHOP_ARG = {3, 4, 2, 1, 0, 0, 0, 0, 0, 0, 0, VehicleTypes.MOTO, VehicleTypes.JEEP, VehicleTypes.SPORTS, VehicleTypes.TANK, 0};
 
     public static class Tracer {
         public float x0, y0, z0, x1, y1, z1;
@@ -281,6 +338,9 @@ public class GameState {
         this.sound = sound;
         this.prefs = ctx.getSharedPreferences("gx_deadzone_ff_v4", Context.MODE_PRIVATE);
         this.highScore = prefs.getInt("high_score", 0);
+        this.gold = prefs.getInt("gold", 1000);
+        this.chuteSkin = prefs.getInt("chute_skin", 0);
+        this.ownedSkins = prefs.getInt("owned_skins", 1) | 1;
         this.sensCam = prefs.getFloat("sens_cam", 1f);
         this.sensAds = prefs.getFloat("sens_ads", 1f);
         this.graphicsQuality = prefs.getInt("gfx", 1);
@@ -463,12 +523,28 @@ public class GameState {
         pickups.clear();
         tracers.clear();
         particles.clear();
+        grenades.clear(); smokes.clear(); stashes.clear(); kiosks.clear(); blasts.clear();
+        rakshas = null; nearStash = null; nearKiosk = null; shopOpen = false;
+        coins = 0; coinsEarnedTotal = 0; fragCount = 0; smokeCount = 0; grenadeMode = 0; lastGoldAward = 0;
+        for (int i = 0; i < map.stashes.size(); i++) {
+            float[] a = map.stashes.get(i);
+            Stash st = new Stash(); st.x = a[0]; st.y = a[1]; st.z = a[2]; st.yaw = a[3]; st.tier = (int) a[4];
+            stashes.add(st);
+        }
+        for (int i = 0; i < map.kiosks.size(); i++) {
+            float[] a = map.kiosks.get(i);
+            Kiosk k = new Kiosk(); k.x = a[0]; k.y = a[1]; k.z = a[2]; k.yaw = a[3];
+            kiosks.add(k);
+        }
 
         for (int i = 0; i < map.vehicles.size(); i++) {
             float[] vd = map.vehicles.get(i);
             Vehicle v = new Vehicle();
-            v.type = (int) vd[0];
+            v.type = VehicleTypes.clampType((int) vd[0]);
             v.x = vd[1]; v.z = vd[2]; v.yaw = vd[3]; v.y = groundY(v.x, v.z);
+            v.hp = v.maxHp = VehicleTypes.HP[v.type];
+            v.bob = i * 0.73f;
+            v.tint = (i * 37 % 100) / 100f;
             vehicles.add(v);
         }
 
@@ -478,6 +554,7 @@ public class GameState {
             p.type = (int) pk[0];
             p.x = pk[1]; p.y = pk[2]; p.z = pk[3];
             p.spin = i * 0.9f;
+            if (p.type == Level.PK_COIN) p.value = 40 + (i * 53 % 9) * 10;
             pickups.add(p);
         }
 
@@ -490,13 +567,15 @@ public class GameState {
             owned[W_MP40] = false; magAmmo[W_MP40] = 0; reserveAmmo[W_MP40] = 0;
             currentWeapon = W_USP;
             vestLevel = 0; vestHp = 0f; helmetLevel = 0; helmetHp = 0f;
-            glooCount = 1; medkitCount = 1;
-            showBanner("WELCOME TO ERANGEL-X  \u2022  TAP JUMP TO DIVE");
+            // v7: Erangel starting kit - 10 GX Shield Walls + 5 medkits (+ grenades)
+            glooCount = 10; medkitCount = 5; fragCount = 2; smokeCount = 2;
+            if (!lanMatch) rakshas = new Rakshas(this);
+            showBanner("BHARAT BATTLE ROYALE  \u2022  10 SHIELD WALLS + 5 MEDS  \u2022  TAP JUMP TO DIVE");
         } else if (gameMode == Level.MODE_TRAINING) {
             for (int w = 0; w < 5; w++) { owned[w] = true; magAmmo[w] = MAG_SIZE[w]; reserveAmmo[w] = 999; }
             currentWeapon = W_SCAR;
             vestLevel = 3; vestHp = 200f; helmetLevel = 3; helmetHp = 200f;
-            glooCount = 9; medkitCount = 9;
+            glooCount = 9; medkitCount = 9; fragCount = 8; smokeCount = 6; coins = 5000;
             for (int i = 0; i < map.spawns.size(); i++) spawnDummy(map.spawns.get(i));
             showBanner("TRAINING GROUND  \u2022  INFINITE AMMO");
         } else if (gameMode == Level.MODE_CLASSIC_BR) {
@@ -698,8 +777,11 @@ public class GameState {
             // Hop out cleanly beside the driver's door!
             Vehicle v = drivingVehicle;
             float rx = (float) Math.cos(v.yaw), rz = -(float) Math.sin(v.yaw);
-            posX = clamp(v.x - rx * 1.75f, 1.2f, map.worldSize - 1.2f);
-            posZ = clamp(v.z - rz * 1.75f, 1.2f, map.worldSize - 1.2f);
+            float side = VehicleTypes.HALF_W[v.type] + 0.75f;
+            float ox = v.x - rx * side, oz = v.z - rz * side;
+            if (collides3D(ox, v.y + 0.2f, oz, 0.3f, 1.7f, null)) { ox = v.x + rx * side; oz = v.z + rz * side; }
+            posX = clamp(ox, 1.2f, map.worldSize - 1.2f);
+            posZ = clamp(oz, 1.2f, map.worldSize - 1.2f);
             posY = computeSupportY(posX, v.y + 0.6f, posZ, true);
             velX = velY = velZ = 0f;
             drivingVehicle = null;
@@ -712,7 +794,7 @@ public class GameState {
             sprintLocked = false;
             reloading = false;
             sound.playPickup();
-            showBanner(drivingVehicle.type == 0 ? "DRIVING 4x4 TACTICAL JEEP!" : "DRIVING MONSTER PICKUP!");
+            showBanner("DRIVING " + VehicleTypes.NAME[drivingVehicle.type] + (VehicleTypes.hasCannon(drivingVehicle.type) ? "  \u2022  FIRE = CANNON" : "") + "!");
         }
     }
 
@@ -765,7 +847,7 @@ public class GameState {
         clock += dt;
         if (screen == SCREEN_SPLASH) {
             splashTimer += dt;
-            if (splashTimer > 4.2f) { screen = SCREEN_LOBBY; if (sound != null) sound.playScreenMusic(SCREEN_LOBBY); }
+            if (splashTimer > 6.0f) { screen = SCREEN_LOBBY; if (sound != null) sound.playScreenMusic(SCREEN_LOBBY); }
         }
         if (lan.active || screen == SCREEN_LAN) lan.update(dt);
 
@@ -830,20 +912,24 @@ public class GameState {
         // Check nearest vehicle for contextual DRIVE button
         nearbyVehicle = null;
         if (drivingVehicle == null) {
-            float bestD2 = 3.3f * 3.3f;
+            float best = 1e9f;
             for (int i = 0; i < vehicles.size(); i++) {
                 Vehicle v = vehicles.get(i);
-                float dx = v.x - posX, dz = v.z - posZ;
-                float d2 = dx * dx + dz * dz;
-                if (d2 < bestD2 && Math.abs(posY - v.y) < 1.6f) {
-                    bestD2 = d2;
-                    nearbyVehicle = v;
-                }
+                if (v.wrecked) continue;
+                float dx = posX - v.x, dz = posZ - v.z;
+                if (dx * dx + dz * dz > 64f) continue;
+                float c = (float) Math.cos(v.yaw), sn = (float) Math.sin(v.yaw);
+                float lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+                float ex = Math.max(0f, Math.abs(lx) - VehicleTypes.HALF_W[v.type]);
+                float ez = Math.max(0f, Math.abs(lz) - VehicleTypes.HALF_L[v.type]);
+                float d = ex * ex + ez * ez;
+                if (d < 1.9f * 1.9f && d < best && Math.abs(posY - v.y) < 2.2f) { best = d; nearbyVehicle = v; }
             }
         }
 
         updateGlooWalls(dt);
         updatePickups(dt);
+        updateV7(dt);
         updateModeAndSpawning(dt);
         updateEnemies(dt);
         updateTracersAndParticles(dt);
@@ -864,9 +950,15 @@ public class GameState {
     public static final float SPD_WALK = 1.75f, SPD_JOG = 4.75f, SPD_SPRINT = 6.30f;
     public static final float SPD_CROUCH = 3.05f, SPD_PRONE = 1.15f, SPD_ADS = 2.55f, SPD_SWIM = 2.6f;
 
+    private float smoothJx = 0f, smoothJy = 0f;
+
     private void updatePlayerOnFoot(float dt) {
-        float jx = moveJoyX;
-        float jy = moveJoyY;
+        // v7: light input smoothing (~45 ms) so thumb jitter and direction flips feel fluid, BGMI-style
+        float ik = Math.min(1f, dt * 22f);
+        smoothJx += (moveJoyX - smoothJx) * ik;
+        smoothJy += (moveJoyY - smoothJy) * ik;
+        float jx = smoothJx;
+        float jy = smoothJy;
         if (sprintLocked && Math.abs(jy) < 0.25f && Math.abs(jx) < 0.25f) jy = 1.0f; // sprint-lock (BGMI)
         if (sprintLocked && jy < -0.35f) sprintLocked = false;
 
@@ -901,7 +993,8 @@ public class GameState {
         topSpeed *= slopeFactor;
 
         float fx = (float) Math.sin(yaw), fz = (float) Math.cos(yaw);
-        float rx = (float) Math.cos(yaw), rz = -(float) Math.sin(yaw);
+        // camera looks along +Z at yaw 0 -> screen-right is -X (v7 fix: strafe was mirrored)
+        float rx = -(float) Math.cos(yaw), rz = (float) Math.sin(yaw);
         float wishVx = 0f, wishVz = 0f;
         if (rawMag > 0.08f) {
             float nx0 = jx / rawMag, ny0 = jy / rawMag;
@@ -916,7 +1009,12 @@ public class GameState {
         // Responsive ramp-up (~0.18 s), firmer braking, light air control
         float wishSp = (float) Math.sqrt(wishVx * wishVx + wishVz * wishVz);
         float curSp = (float) Math.sqrt(velX * velX + velZ * velZ);
-        float accel = !onGround && !swimming ? 2.2f : (wishSp > curSp ? 11.5f : 16.0f);
+        float accel = !onGround && !swimming ? 2.2f : (wishSp > curSp ? 9.5f : 12.0f);
+        // direction reversal: blend through a short arc instead of snapping (no ugly pirouette/skid)
+        if (curSp > 1.5f && wishSp > 0.5f) {
+            float dot = (velX * wishVx + velZ * wishVz) / (curSp * wishSp);
+            if (dot < -0.2f) accel *= 0.75f;
+        }
         velX += (wishVx - velX) * Math.min(1f, dt * accel);
         velZ += (wishVz - velZ) * Math.min(1f, dt * accel);
 
@@ -925,7 +1023,7 @@ public class GameState {
         float targetBody = yaw;
         boolean freeRun = tppBlend > 0.5f && !aiming && !proning && horizSpeed > 0.6f && rawMag > 0.08f;
         if (freeRun) targetBody = (float) Math.atan2(velX, velZ);
-        float turnRate = freeRun ? 10.5f : 16f;
+        float turnRate = freeRun ? 8.0f : 16f;
         bodyYaw += wrapAngle(targetBody - bodyYaw) * Math.min(1f, dt * turnRate);
 
         float targetSpeedBlend = clamp(horizSpeed / 6.0f, 0f, 1.15f);
@@ -1014,54 +1112,86 @@ public class GameState {
 
     private void updateDrivingVehicle(float dt) {
         Vehicle v = drivingVehicle;
+        int T = v.type;
         float throttle = moveJoyY;
         float steerIn = moveJoyX;
+        boolean water = VehicleTypes.isWater(T);
+        boolean twoW = VehicleTypes.isTwoWheel(T);
 
-        v.steer += (steerIn - v.steer) * Math.min(1f, dt * 8f);
-        float maxFwd = (v.type == 1) ? 14.5f : 13.2f; // ~52 KM/H!
+        v.steer += (steerIn - v.steer) * Math.min(1f, dt * (twoW ? 6f : 8f));
+        float maxFwd = VehicleTypes.MAX_FWD[T];
+        if (v.hp < v.maxHp * 0.3f) maxFwd *= 0.75f;          // damaged engine
+        float acc = VehicleTypes.ACCEL[T];
         if (Math.abs(throttle) > 0.08f) {
-            float targetSpd = throttle > 0 ? throttle * maxFwd : throttle * 6.5f;
-            v.speed += (targetSpd - v.speed) * Math.min(1f, dt * 3.8f);
+            float targetSpd = throttle > 0 ? throttle * maxFwd : throttle * VehicleTypes.MAX_REV[T];
+            v.speed += (targetSpd - v.speed) * Math.min(1f, dt * acc * (Math.signum(targetSpd) != Math.signum(v.speed) && Math.abs(v.speed) > 1f ? 1.6f : 1f));
         } else {
-            v.speed *= (float) Math.exp(-2.8f * dt);
+            v.speed *= (float) Math.exp(-(water ? 1.2f : 2.8f) * dt);
             if (Math.abs(v.speed) < 0.05f) v.speed = 0f;
         }
 
-        if (Math.abs(v.speed) > 0.25f) {
+        float turnRate = VehicleTypes.TURN[T];
+        if (T == VehicleTypes.TANK) {
+            // tracked: pivot turns even when stationary
+            v.yaw -= v.steer * dt * turnRate * (Math.abs(v.speed) < 0.5f ? 0.9f : 1f) * (v.speed < -0.25f ? -1f : 1f);
+        } else if (Math.abs(v.speed) > 0.25f) {
             float turnSign = v.speed >= 0f ? 1f : -1f;
-            v.yaw -= v.steer * turnSign * dt * (1.85f * Math.min(1f, Math.abs(v.speed) / 4.5f));
+            float speedK = Math.min(1f, Math.abs(v.speed) / 4.5f);
+            // high-speed understeer keeps fast cars stable
+            float hiK = 1f - Math.min(0.35f, Math.max(0f, (Math.abs(v.speed) - 12f) * 0.03f));
+            v.yaw -= v.steer * turnSign * dt * turnRate * speedK * hiK;
         }
         v.wheelSpin += v.speed * dt * 2.4f;
+        float leanT = twoW ? clamp(-v.steer * Math.min(1f, Math.abs(v.speed) / 6f) * 0.42f, -0.45f, 0.45f)
+                : (water ? clamp(-v.steer * Math.min(1f, Math.abs(v.speed) / 8f) * 0.18f, -0.2f, 0.2f) : 0f);
+        v.lean += (leanT - v.lean) * Math.min(1f, dt * 6f);
 
         float fx = (float) Math.sin(v.yaw), fz = (float) Math.cos(v.yaw);
         float nx = v.x + fx * v.speed * dt;
         float nz = v.z + fz * v.speed * dt;
-        float vRad = 1.15f;
-        if (!collidesVehicle(nx, v.z, vRad)) {
-            v.x = nx;
+        if (water) {
+            // boats stay on water: shallow beach stops them
+            boolean nOk = map.terrain == null || map.terrain.height(nx, nz) < SWIM_Y - 0.35f;
+            if (nOk && !vehicleBlocked(v, nx, nz)) { v.x = nx; v.z = nz; }
+            else v.speed *= -0.2f;
+            v.bob += dt;
+            float wy = SWIM_Y + 0.05f + (float) Math.sin(v.bob * 1.7f) * 0.06f;
+            v.y += (wy - v.y) * Math.min(1f, dt * 6f);
+            float tp = -Math.min(0.14f, Math.abs(v.speed) * 0.008f) * Math.signum(v.speed) + (float) Math.sin(v.bob * 1.3f) * 0.02f;
+            v.pitch += (tp - v.pitch) * Math.min(1f, dt * 4f);
+            v.roll = v.lean;
+            if (Math.abs(v.speed) > 4f && rng.nextFloat() < dt * 25f)
+                spawnBurst(v.x - fx * VehicleTypes.HALF_L[T], v.y + 0.2f, v.z - fz * VehicleTypes.HALF_L[T], 2, 0.85f, 0.92f, 1f);
         } else {
-            v.speed *= -0.25f;
-        }
-        if (!collidesVehicle(v.x, nz, vRad)) {
-            v.z = nz;
-        } else {
-            v.speed *= -0.25f;
-        }
-        float gyv = groundY(v.x, v.z);
-        v.y += (gyv - v.y) * Math.min(1f, dt * 12f);
-        if (map.terrain != null) {
-            float fx2 = (float) Math.sin(v.yaw) * 1.4f, fz2 = (float) Math.cos(v.yaw) * 1.4f;
-            float rx2 = (float) Math.cos(v.yaw) * 0.9f, rz2 = -(float) Math.sin(v.yaw) * 0.9f;
-            float tp = (float) Math.atan2(groundY(v.x + fx2, v.z + fz2) - groundY(v.x - fx2, v.z - fz2), 2.8f);
-            float tr = (float) Math.atan2(groundY(v.x + rx2, v.z + rz2) - groundY(v.x - rx2, v.z - rz2), 1.8f);
-            v.pitch += (tp - v.pitch) * Math.min(1f, dt * 8f);
-            v.roll += (tr - v.roll) * Math.min(1f, dt * 8f);
-            // slope drag / downhill boost
-            v.speed -= (float) Math.sin(v.pitch) * 6f * dt * Math.signum(v.speed == 0f ? 1f : v.speed);
-            if (inWater(v.x, v.z)) v.speed *= (float) Math.exp(-3f * dt);
+            if (!vehicleBlocked(v, nx, v.z)) v.x = nx;
+            else { if (Math.abs(v.speed) > 7f) crashFx(v); v.speed *= -0.25f; }
+            if (!vehicleBlocked(v, v.x, nz)) v.z = nz;
+            else { if (Math.abs(v.speed) > 7f) crashFx(v); v.speed *= -0.25f; }
+            float gyv = groundY(v.x, v.z);
+            v.y += (gyv - v.y) * Math.min(1f, dt * 12f);
+            if (map.terrain != null) {
+                float hl = Math.min(2.4f, VehicleTypes.HALF_L[T] * 0.75f), hw = Math.min(1.1f, VehicleTypes.HALF_W[T] * 0.8f);
+                float fx2 = fx * hl, fz2 = fz * hl;
+                float rx2 = (float) Math.cos(v.yaw) * hw, rz2 = -(float) Math.sin(v.yaw) * hw;
+                float tp = (float) Math.atan2(groundY(v.x + fx2, v.z + fz2) - groundY(v.x - fx2, v.z - fz2), hl * 2f);
+                float tr = (float) Math.atan2(groundY(v.x + rx2, v.z + rz2) - groundY(v.x - rx2, v.z - rz2), hw * 2f);
+                if (twoW) tr = 0f;
+                v.pitch += (tp - v.pitch) * Math.min(1f, dt * 8f);
+                v.roll += (tr + v.lean - v.roll) * Math.min(1f, dt * 8f);
+                v.speed -= (float) Math.sin(v.pitch) * (T == VehicleTypes.TANK ? 3f : 6f) * dt * Math.signum(v.speed == 0f ? 1f : v.speed);
+                if (inWater(v.x, v.z)) {
+                    v.speed *= (float) Math.exp(-3f * dt);
+                    if (T != VehicleTypes.TANK && v.y < SWIM_Y + 0.05f) v.hp -= 25f * dt;  // engine flooding
+                }
+            }
         }
 
-        // Keep player seated in driver seat & gently align camera behind vehicle!
+        // Tank cannon (FIRE while driving)
+        if (v.cannonCd > 0f) v.cannonCd -= dt;
+        if (VehicleTypes.hasCannon(T) && fireHeld && v.cannonCd <= 0f) fireTankCannon(v);
+        // Siren / horn flashes handled by renderer via clock
+
+        // Keep player seated & align camera behind vehicle
         posX = v.x;
         posY = v.y + 0.45f;
         bodyYaw = v.yaw;
@@ -1071,18 +1201,163 @@ public class GameState {
             yaw += dYaw * Math.min(1f, dt * 3.2f);
         }
 
-        // High-speed Vehicle Roadkill Impact against enemies!
+        if (v.hp < v.maxHp * 0.25f) v.burn += dt;
+        if (v.hp <= 0f) { destroyVehicle(v, true); return; }
+
+        // Roadkill impact against enemies & monsters
         if (Math.abs(v.speed) > 4.2f) {
+            float hit = VehicleTypes.HALF_L[T] * 0.6f + 1.0f;
+            float dmg = T == VehicleTypes.CYCLE ? 35f : (T == VehicleTypes.TANK || T == VehicleTypes.BUS || T == VehicleTypes.TRUCK ? 400f : 160f);
             for (int i = 0; i < enemies.size(); i++) {
                 Enemy e = enemies.get(i);
-                if (!e.alive || e.y > 1.0f) continue;
+                if (!e.alive || Math.abs(e.y - v.y) > 1.6f) continue;
                 float dx = e.x - v.x, dz = e.z - v.z;
-                if (dx * dx + dz * dz < 2.1f * 2.1f) {
-                    damageEnemy(e, 160f, false, "ROADKILL");
+                if (dx * dx + dz * dz < hit * hit) {
+                    damageEnemy(e, dmg, false, "ROADKILL");
                     screenShake = 0.45f;
                     sound.playHit();
                 }
             }
+            if (rakshas != null) rakshas.vehicleHit(v, hit, dt);
+        }
+    }
+
+    /** OBB-ish swept test: circles along the vehicle's length. */
+    private boolean vehicleBlocked(Vehicle v, float x, float z) {
+        int T = v.type;
+        float hw = VehicleTypes.HALF_W[T] * 0.85f, hl = VehicleTypes.HALF_L[T] * 0.9f;
+        float fx = (float) Math.sin(v.yaw), fz = (float) Math.cos(v.yaw);
+        int n = Math.max(1, (int) Math.ceil(hl / Math.max(0.5f, hw)));
+        for (int k = -n; k <= n; k++) {
+            float o = hl * k / (float) n * (n == 0 ? 0f : 1f);
+            if (collidesVehicle(x + fx * o, z + fz * o, hw)) return true;
+        }
+        // other vehicles
+        for (int i = 0; i < vehicles.size(); i++) {
+            Vehicle o = vehicles.get(i);
+            if (o == v) continue;
+            float dx = o.x - x, dz = o.z - z;
+            float rr = VehicleTypes.HALF_L[o.type] + hl;
+            if (dx * dx + dz * dz > rr * rr) continue;
+            float c = (float) Math.cos(o.yaw), sn = (float) Math.sin(o.yaw);
+            for (int k = -n; k <= n; k++) {
+                float o2 = hl * k / (float) n;
+                float px = x + fx * o2 - o.x, pz = z + fz * o2 - o.z;
+                float lx = px * c - pz * sn, lz = px * sn + pz * c;
+                if (Math.abs(lx) < VehicleTypes.HALF_W[o.type] + hw * 0.8f && Math.abs(lz) < VehicleTypes.HALF_L[o.type] + hw * 0.8f) {
+                    if (Math.abs(v.speed) > 6f) o.hp -= Math.abs(v.speed) * 6f;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void crashFx(Vehicle v) {
+        screenShake = Math.min(0.6f, 0.2f + Math.abs(v.speed) * 0.02f);
+        v.hp -= Math.abs(v.speed) * 3.5f;
+        spawnBurst(v.x + (float) Math.sin(v.yaw) * VehicleTypes.HALF_L[v.type], v.y + 0.8f, v.z + (float) Math.cos(v.yaw) * VehicleTypes.HALF_L[v.type], 10, 1f, 0.85f, 0.5f);
+        sound.playHit();
+    }
+
+    private void fireTankCannon(Vehicle v) {
+        v.cannonCd = 2.4f;
+        // aim along camera yaw / pitch (turret follows the camera)
+        float cp = (float) Math.cos(pitch);
+        float dx = (float) Math.sin(yaw) * cp, dy = (float) Math.sin(pitch) + 0.02f, dz = (float) Math.cos(yaw) * cp;
+        float ox = v.x + dx * 4.6f, oy = v.y + 2.2f, oz = v.z + dz * 4.6f;
+        float t = raycastWorld3D(ox, oy, oz, dx, dy, dz, 260f, null);
+        // also stop at the first enemy along the ray
+        for (int i = 0; i < enemies.size(); i++) {
+            Enemy e = enemies.get(i);
+            if (!e.alive) continue;
+            float ex = e.x - ox, ey = e.y + 1f - oy, ez = e.z - oz;
+            float along = ex * dx + ey * dy + ez * dz;
+            if (along < 0f || along > t) continue;
+            float px = ex - dx * along, py = ey - dy * along, pz = ez - dz * along;
+            if (px * px + py * py + pz * pz < 1.4f * 1.4f) t = along;
+        }
+        float hx = ox + dx * t, hy = oy + dy * t, hz = oz + dz * t;
+        Tracer tr = new Tracer();
+        tr.x0 = ox; tr.y0 = oy; tr.z0 = oz; tr.x1 = hx; tr.y1 = hy; tr.z1 = hz;
+        tr.life = 0.22f; tr.maxLife = 0.22f; tr.r = 1f; tr.g = 0.72f; tr.b = 0.3f;
+        tracers.add(tr);
+        muzzleTimer = 0.12f;
+        screenShake = 0.55f;
+        spawnBurst(ox, oy, oz, 14, 1f, 0.75f, 0.3f);
+        explodeAt(hx, hy, hz, 7.5f, 220f, "TANK CANNON", true);
+    }
+
+    /** Shared blast: damages bots, the player, vehicles, Rakshas & shield walls; FX + sound. */
+    public void explodeAt(float x, float y, float z, float radius, float maxDmg, String src, boolean byPlayer) {
+        for (int i = 0; i < enemies.size(); i++) {
+            Enemy e = enemies.get(i);
+            if (!e.alive) continue;
+            float dx = e.x - x, dy = e.y + 0.9f - y, dz = e.z - z;
+            float d = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (d < radius) damageEnemy(e, maxDmg * (1f - d / radius * 0.75f), false, src);
+        }
+        {
+            float dx = posX - x, dy = posY + 0.9f - y, dz = posZ - z;
+            float d = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (d < radius && !(byPlayer && drivingVehicle != null && VehicleTypes.hasCannon(drivingVehicle.type))) {
+                lastHitBy = src;
+                applyPlayerDamage(Math.round(maxDmg * 0.55f * (1f - d / radius)), false);
+            }
+            screenShake = Math.min(0.8f, screenShake + Math.max(0f, 0.6f - d / 120f));
+            if (sound != null) sound.playExplosion(d);
+        }
+        for (int i = vehicles.size() - 1; i >= 0; i--) {
+            Vehicle v = vehicles.get(i);
+            if (v == drivingVehicle) continue;
+            float dx = v.x - x, dz = v.z - z;
+            float d = (float) Math.sqrt(dx * dx + dz * dz);
+            if (d < radius + 2f) { v.hp -= maxDmg * 1.6f * (1f - d / (radius + 2f)); if (v.hp <= 0f) destroyVehicle(v, false); }
+        }
+        for (int i = 0; i < glooWalls.size(); i++) {
+            GlooWall gw = glooWalls.get(i);
+            float dx = gw.x - x, dz = gw.z - z;
+            if (dx * dx + dz * dz < radius * radius) { gw.hp -= maxDmg; gw.hitFlash = 0.2f; }
+        }
+        if (rakshas != null) rakshas.blast(x, y, z, radius, maxDmg, byPlayer);
+        spawnExplosionFx(x, y, z, radius);
+    }
+
+    public void spawnExplosionFx(float x, float y, float z, float radius) {
+        int n = particles.size() > 600 ? 10 : 34;
+        for (int i = 0; i < n; i++) {
+            Particle pt = new Particle();
+            pt.x = x; pt.y = y + 0.3f; pt.z = z;
+            float a = rng.nextFloat() * 6.283f, sp = 2f + rng.nextFloat() * radius * 1.4f;
+            pt.vx = (float) Math.cos(a) * sp; pt.vz = (float) Math.sin(a) * sp;
+            pt.vy = 2f + rng.nextFloat() * radius * 1.2f;
+            pt.maxLife = 0.45f + rng.nextFloat() * 0.6f; pt.life = pt.maxLife;
+            pt.size = 0.18f + rng.nextFloat() * 0.35f;
+            boolean fire = i % 3 != 0;
+            pt.r = fire ? 1f : 0.25f; pt.g = fire ? 0.45f + rng.nextFloat() * 0.35f : 0.24f; pt.b = fire ? 0.08f : 0.23f;
+            particles.add(pt);
+        }
+        blasts.add(new float[]{x, y, z, radius, 0f});
+    }
+
+    /** v7: short-lived fireball shells rendered by GameView {x, y, z, radius, age}. */
+    public final List<float[]> blasts = new ArrayList<float[]>();
+
+    public void destroyVehicle(Vehicle v, boolean withDriver) {
+        if (v.wrecked) return;
+        v.wrecked = true;
+        v.hp = 0f;
+        v.speed = 0f;
+        spawnExplosionFx(v.x, v.y + 1f, v.z, 5f);
+        if (sound != null) sound.playExplosion((float) Math.hypot(posX - v.x, posZ - v.z));
+        if (v == drivingVehicle) {
+            drivingVehicle = null;
+            float rx = (float) Math.cos(v.yaw), rz = -(float) Math.sin(v.yaw);
+            posX = v.x - rx * (VehicleTypes.HALF_W[v.type] + 0.8f);
+            posZ = v.z - rz * (VehicleTypes.HALF_W[v.type] + 0.8f);
+            posY = computeSupportY(posX, v.y + 0.5f, posZ, true);
+            if (withDriver) { lastHitBy = "VEHICLE EXPLOSION"; applyPlayerDamage(30, false); }
+            showBanner(VehicleTypes.NAME[v.type] + " DESTROYED!");
         }
     }
 
@@ -1184,9 +1459,13 @@ public class GameState {
         {
             for (int i = 0; i < vehicles.size(); i++) {
                 Vehicle v = vehicles.get(i);
-                if (v == drivingVehicle || y > v.y + 1.6f || yHead < v.y) continue;
+                if (v == drivingVehicle || y > v.y + VehicleTypes.HEIGHT[v.type] - 0.2f || yHead < v.y) continue;
                 float dx = x - v.x, dz = z - v.z;
-                if (dx * dx + dz * dz < (r + 1.05f) * (r + 1.05f)) return true;
+                float hl = VehicleTypes.HALF_L[v.type];
+                if (dx * dx + dz * dz > (hl + r + 0.5f) * (hl + r + 0.5f)) continue;
+                float c = (float) Math.cos(v.yaw), sn = (float) Math.sin(v.yaw);
+                float lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+                if (Math.abs(lx) < VehicleTypes.HALF_W[v.type] * 0.92f + r && Math.abs(lz) < hl * 0.95f + r) return true;
             }
         }
         // 4. Active Gloo Wall Shields (unless standing ON TOP of the Gloo Wall!)
@@ -1361,7 +1640,20 @@ public class GameState {
         float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (dist < 0.05f) return true;
         float t = raycastWorld3D(x0, y0, z0, dx / dist, dy / dist, dz / dist, dist, null);
-        return t >= dist - 0.12f;
+        if (t < dist - 0.12f) return false;
+        // v7: smoke grenades block sight
+        for (int i = 0; i < smokes.size(); i++) {
+            SmokeCloud c = smokes.get(i);
+            float k = Math.min(1f, c.life / 2f) * Math.min(1f, (c.maxLife - c.life) / 1.5f);
+            float r = c.radius * k;
+            if (r < 0.5f) continue;
+            float cx = c.x - x0, cy = c.y + 1.2f - y0, cz = c.z - z0;
+            float along = (cx * dx + cy * dy + cz * dz) / dist;
+            if (along < 0f || along > dist) continue;
+            float px = cx - dx / dist * along, py = cy - dy / dist * along, pz = cz - dz / dist * along;
+            if (px * px + py * py + pz * pz < r * r) return false;
+        }
+        return true;
     }
 
     private void tryFirePlayerWeapon() {
@@ -1428,9 +1720,21 @@ public class GameState {
                 }
             }
 
+            Rakshas.Mon hitMon = null;
+            boolean monHead = false;
+            if (rakshas != null && rakshas.active()) {
+                float[] rt = new float[2];
+                hitMon = rakshas.rayHit(posX, eyeY, posZ, dx, dy, dz, bestT, rt);
+                if (hitMon != null) { bestT = rt[0]; bestE = null; monHead = rt[1] > 0.5f; }
+            }
             float endX = posX + dx * bestT;
             float endY = eyeY + dy * bestT;
             float endZ = posZ + dz * bestT;
+            if (hitMon != null) {
+                rakshas.damage(hitMon, baseDmg * (monHead ? 1.6f : 1f), true);
+                anyHit = true; if (monHead) anyHead = true;
+                spawnBurst(endX, endY, endZ, 6, 0.55f, 0.1f, 0.6f);
+            }
 
             Tracer tr = new Tracer();
             tr.x0 = posX + rx * 0.22f + dx * 0.45f;
@@ -1503,8 +1807,9 @@ public class GameState {
 
             // Free Fire Kill Rewards: +1 Gloo Wall every 3 kills!
             if (kills % 3 == 0) {
-                glooCount = Math.min(9, glooCount + 1);
+                glooCount = Math.min(GLOO_CAP, glooCount + 1);
             }
+            addCoins(headshot ? 60 : 40, null);
             showKillFeed((headshot ? "HEADSHOT!  " : "KNOCKED  ") + src + "  (+" + pts + ")");
             spawnBurst(e.x, e.visualY + 1.0f, e.z, 14, 1.0f, 0.55f, 0.20f);
 
@@ -1540,6 +1845,7 @@ public class GameState {
             highScore = score;
             prefs.edit().putInt("high_score", highScore).apply();
         }
+        awardGold(true);
         sound.playVictory();
     }
 
@@ -1667,10 +1973,27 @@ public class GameState {
         enemies.add(e);
     }
 
-    private void updateEnemies(float dt) {
+    private int aiFrame = 0;
+
+    private void updateEnemies(float dtIn) {
         Iterator<Enemy> it = enemies.iterator();
+        aiFrame++;
+        int aiIdx = 0;
+        boolean throttle = map != null && map.big != null && !lanMatch;
         while (it.hasNext()) {
             Enemy e = it.next();
+            float dt = dtIn;
+            aiIdx++;
+            // v7 perf: far-away ground bots think every 4th frame with the accumulated dt
+            if (throttle && e.alive && e.airPhase == AIR_NONE) {
+                float fdx = posX - e.x, fdz = posZ - e.z;
+                if (fdx * fdx + fdz * fdz > 280f * 280f) {
+                    e.aiAcc += dtIn;
+                    if (((aiFrame + aiIdx) & 3) != 0) continue;
+                    dt = Math.min(0.25f, e.aiAcc);
+                    e.aiAcc = 0f;
+                } else e.aiAcc = 0f;
+            }
             if (e.hurtFlash > 0f) e.hurtFlash -= dt;
             if (e.muzzleFlash > 0f) e.muzzleFlash -= dt;
             if (e.recoilKick > 0f) e.recoilKick = Math.max(0f, e.recoilKick - dt * 5f);
@@ -1887,13 +2210,13 @@ public class GameState {
 
     private void applyPlayerDamage(int rawDmg, boolean headshot) {
         if (drivingVehicle != null) {
-            drivingVehicle.hp -= rawDmg * 1.4f;
-            rawDmg = Math.max(2, rawDmg / 2);
-            if (drivingVehicle.hp <= 0f) {
-                spawnBurst(drivingVehicle.x, 0.9f, drivingVehicle.z, 22, 1.0f, 0.5f, 0.15f);
-                vehicles.remove(drivingVehicle);
-                drivingVehicle = null;
-            }
+            Vehicle dv = drivingVehicle;
+            dv.hp -= rawDmg * 1.4f;
+            boolean armored = dv.type == VehicleTypes.TANK || dv.type == VehicleTypes.ARMORED;
+            boolean exposed = VehicleTypes.isTwoWheel(dv.type);
+            rawDmg = armored ? 0 : (exposed ? rawDmg : Math.max(2, rawDmg / 2));
+            if (dv.hp <= 0f) destroyVehicle(dv, false);
+            if (rawDmg <= 0) return;
         }
         float mult = 1f;
         if (headshot && helmetLevel > 0 && helmetHp > 0f) {
@@ -2105,6 +2428,7 @@ public class GameState {
         screen = SCREEN_GAMEOVER;
         fireHeld = false;
         moveJoyX = 0f; moveJoyY = 0f;
+        awardGold(false);
         if (sound != null) sound.playDefeat();
     }
 
@@ -2149,7 +2473,7 @@ public class GameState {
                 switch (p.type) {
                     case Level.PK_MEDKIT:
                         if (hp < maxHp) { hp = Math.min(maxHp, hp + 45); showBanner("+45 HP"); }
-                        else if (medkitCount < 5) { medkitCount++; showBanner("MEDKIT STORED (x" + medkitCount + ")"); }
+                        else if (medkitCount < MED_CAP) { medkitCount++; showBanner("MEDKIT STORED (x" + medkitCount + ")"); }
                         else taken = false;
                         break;
                     case Level.PK_AMMO:
@@ -2172,10 +2496,21 @@ public class GameState {
                         equipLootWeapon(W_AWM, 15, "AWM SNIPER RIFLE EQUIPPED!");
                         break;
                     case Level.PK_GLOO:
-                        if (glooCount < 9) {
-                            glooCount = Math.min(9, glooCount + 2);
+                        if (glooCount < GLOO_CAP) {
+                            glooCount = Math.min(GLOO_CAP, glooCount + 2);
                             showBanner("+2 GX SHIELD WALLS!");
                         } else taken = false;
+                        break;
+                    case Level.PK_COIN:
+                        addCoins(p.value > 0 ? p.value : 60, null);
+                        break;
+                    case Level.PK_FRAG:
+                        if (fragCount < FRAG_CAP) { fragCount = Math.min(FRAG_CAP, fragCount + 2); showBanner("+2 FRAG GRENADES"); }
+                        else taken = false;
+                        break;
+                    case Level.PK_SMOKE:
+                        if (smokeCount < SMOKE_CAP) { smokeCount = Math.min(SMOKE_CAP, smokeCount + 2); showBanner("+2 SMOKE GRENADES"); }
+                        else taken = false;
                         break;
                     case Level.PK_VEST:
                         if (vestLevel < 3 || vestHp < 95f) {
@@ -2250,5 +2585,254 @@ public class GameState {
         while (a > Math.PI) a -= (float) (Math.PI * 2.0);
         while (a < -Math.PI) a += (float) (Math.PI * 2.0);
         return a;
+    }
+
+    // ================================================================ v7 SYSTEMS
+    public void addCoins(int n, String reason) {
+        coins += n;
+        coinsEarnedTotal += n;
+        coinFlash = 1f;
+        if (sound != null) sound.playCoin();
+        if (reason != null) showBanner(reason + "  +" + n + " COINS");
+        else if (dmgPopups.size() < 24) dmgPopups.add(new float[]{posX, posY + 2.2f, posZ, n, 1.1f, 2f});
+    }
+
+    private void awardGold(boolean win) {
+        if (gameMode == Level.MODE_TRAINING) return;
+        int g = coinsEarnedTotal / 4 + kills * 15 + (win ? 300 : 60) + (rakshas != null ? rakshas.killedByPlayer * 250 : 0);
+        lastGoldAward = g;
+        gold += g;
+        prefs.edit().putInt("gold", gold).apply();
+    }
+
+    // ---- v7 Gold Royale lucky draw (lobby) ----
+    public static final int ROYALE_COST = 100;
+    /** prize slot: {kind (0 skin, 1 gold), value} */
+    public static final int[][] ROYALE_PRIZES = {{0, 1}, {1, 50}, {0, 2}, {1, 150}, {0, 3}, {1, 20}, {0, 4}, {1, 300}};
+    private static final int[] ROYALE_WEIGHT = {10, 22, 12, 15, 10, 20, 6, 5};
+    public String royaleResult = "";
+
+    /** Spends gold and rolls a prize. Returns the winning slot or -1 when short of gold. Reward applied immediately. */
+    public synchronized int goldRoyaleSpin() {
+        if (gold < ROYALE_COST) return -1;
+        gold -= ROYALE_COST;
+        int tot = 0;
+        for (int w : ROYALE_WEIGHT) tot += w;
+        int r = rng.nextInt(tot), slot = 0;
+        for (int i = 0; i < ROYALE_WEIGHT.length; i++) { r -= ROYALE_WEIGHT[i]; if (r < 0) { slot = i; break; } }
+        int[] pz = ROYALE_PRIZES[slot];
+        if (pz[0] == 0) {
+            int bit = 1 << pz[1];
+            if ((ownedSkins & bit) != 0) { gold += 80; royaleResult = "DUPLICATE " + IslandRenderer.CHUTE_NAMES[pz[1]] + " \u2192 +80 GOLD"; }
+            else { ownedSkins |= bit; chuteSkin = pz[1]; royaleResult = "NEW PARACHUTE: " + IslandRenderer.CHUTE_NAMES[pz[1]] + "!"; }
+        } else {
+            gold += pz[1];
+            royaleResult = "+" + pz[1] + " GOLD";
+        }
+        saveCosmetics();
+        return slot;
+    }
+
+    public synchronized void equipChute(int skin) {
+        if (skin >= 0 && skin < IslandRenderer.CHUTE_SKINS && (ownedSkins & (1 << skin)) != 0) { chuteSkin = skin; saveCosmetics(); }
+    }
+
+    public void saveCosmetics() {
+        prefs.edit().putInt("gold", gold).putInt("chute_skin", chuteSkin).putInt("owned_skins", ownedSkins).apply();
+    }
+
+    /** Called by the Rakshas smash: damage + knockback. */
+    public void rakshasHitPlayer(int dmg, float nx, float nz) {
+        lastHitBy = "RAKSHAS";
+        applyPlayerDamage(dmg, false);
+        if (drivingVehicle == null) {
+            velX += nx * 9f; velZ += nz * 9f; velY = Math.max(velY, 5.5f);
+            onGround = false;
+        }
+        if (hp <= 0) onPlayerKilled("RAKSHAS");
+    }
+
+    public synchronized void cycleGrenade() {
+        grenadeMode = 1 - grenadeMode;
+        if (sound != null) sound.uiConfirm();
+        showBanner(grenadeMode == 0 ? "FRAG GRENADE SELECTED (x" + fragCount + ")" : "SMOKE GRENADE SELECTED (x" + smokeCount + ")");
+    }
+
+    public synchronized void throwGrenade() {
+        if (screen != SCREEN_PLAYING || drivingVehicle != null || airPhase != AIR_NONE) return;
+        int t = grenadeMode;
+        if (t == 0 && fragCount <= 0) { if (smokeCount > 0) t = 1; else { showBanner("NO GRENADES - BUY AT A GX SHOP"); return; } }
+        if (t == 1 && smokeCount <= 0) { if (fragCount > 0) t = 0; else { showBanner("NO GRENADES - BUY AT A GX SHOP"); return; } }
+        if (t == 0) fragCount--; else smokeCount--;
+        Grenade g = new Grenade();
+        g.type = t;
+        float cp = (float) Math.cos(pitch);
+        float dx = (float) Math.sin(yaw) * cp, dy = (float) Math.sin(pitch), dz = (float) Math.cos(yaw) * cp;
+        float sp = 17f;
+        g.x = posX + dx * 0.6f; g.y = getPlayerEyeY() - 0.1f; g.z = posZ + dz * 0.6f;
+        g.vx = dx * sp + velX * 0.5f; g.vy = dy * sp + 4.5f; g.vz = dz * sp + velZ * 0.5f;
+        g.fuse = t == 0 ? 3.0f : 1.6f;
+        grenades.add(g);
+        if (sound != null) sound.playPin();
+        weaponRecoil = 0.5f;
+    }
+
+    private void updateV7(float dt) {
+        if (coinFlash > 0f) coinFlash -= dt * 1.5f;
+        if (shopMsgT > 0f) shopMsgT -= dt;
+        // ---- grenades
+        for (int i = grenades.size() - 1; i >= 0; i--) {
+            Grenade g = grenades.get(i);
+            g.fuse -= dt;
+            if (!g.resting) {
+                g.vy -= 19f * dt;
+                float nx = g.x + g.vx * dt, ny = g.y + g.vy * dt, nz = g.z + g.vz * dt;
+                // walls: reflect on the dominant axis
+                if (collides3D(nx, ny - 0.1f, g.z, 0.12f, 0.2f, null)) { g.vx = -g.vx * 0.45f; nx = g.x; bounceFx(g); }
+                if (collides3D(g.x, ny - 0.1f, nz, 0.12f, 0.2f, null)) { g.vz = -g.vz * 0.45f; nz = g.z; bounceFx(g); }
+                float floor = computeSupportY(nx, g.y + 0.3f, nz, true);
+                if (ny <= floor + 0.08f) {
+                    ny = floor + 0.08f;
+                    if (Math.abs(g.vy) > 2.5f) bounceFx(g);
+                    g.vy = -g.vy * 0.35f;
+                    g.vx *= 0.6f; g.vz *= 0.6f;
+                    if (Math.abs(g.vy) < 1.2f && g.vx * g.vx + g.vz * g.vz < 0.6f) g.resting = true;
+                }
+                g.x = nx; g.y = ny; g.z = nz;
+                g.spin += dt * 12f;
+            }
+            if (g.fuse <= 0f) {
+                grenades.remove(i);
+                if (g.type == 0) {
+                    explodeAt(g.x, g.y + 0.3f, g.z, 7.5f, 135f, "FRAG GRENADE", g.byPlayer);
+                } else {
+                    SmokeCloud c = new SmokeCloud();
+                    c.x = g.x; c.y = g.y; c.z = g.z; c.radius = 7.5f; c.life = c.maxLife;
+                    smokes.add(c);
+                    if (sound != null) sound.playSmoke((float) Math.hypot(posX - g.x, posZ - g.z));
+                }
+            }
+        }
+        for (int i = smokes.size() - 1; i >= 0; i--) {
+            SmokeCloud c = smokes.get(i);
+            c.life -= dt;
+            if (c.life <= 0f) smokes.remove(i);
+        }
+        for (int i = blasts.size() - 1; i >= 0; i--) {
+            float[] b = blasts.get(i);
+            b[4] += dt;
+            if (b[4] > 0.9f) blasts.remove(i);
+        }
+        // ---- stashes & shop terminals proximity
+        nearStash = null;
+        nearKiosk = null;
+        if (drivingVehicle == null && airPhase == AIR_NONE) {
+            for (int i = 0; i < stashes.size(); i++) {
+                Stash st = stashes.get(i);
+                if (st.opened) continue;
+                float dx = st.x - posX, dz = st.z - posZ;
+                if (dx * dx + dz * dz < 2.4f * 2.4f && Math.abs(st.y - posY) < 1.8f) { nearStash = st; break; }
+            }
+            for (int i = 0; i < kiosks.size(); i++) {
+                Kiosk k = kiosks.get(i);
+                float dx = k.x - posX, dz = k.z - posZ;
+                if (dx * dx + dz * dz < 3.2f * 3.2f && Math.abs(k.y - posY) < 2f) { nearKiosk = k; break; }
+            }
+        }
+        if (nearKiosk == null) shopOpen = false;
+        // ---- wrecked vehicle smoke
+        for (int i = 0; i < vehicles.size(); i++) {
+            Vehicle v = vehicles.get(i);
+            if (VehicleTypes.isWater(v.type) && v != drivingVehicle && !v.wrecked) {
+                v.bob += dt;
+                v.y = SWIM_Y + 0.05f + (float) Math.sin(v.bob * 1.7f) * 0.07f;
+                v.pitch = (float) Math.sin(v.bob * 1.1f) * 0.03f;
+                v.roll = (float) Math.sin(v.bob * 0.9f) * 0.04f;
+            }
+            if (!v.wrecked && v.hp > 0f && v.hp < v.maxHp * 0.3f) v.burn += dt;
+            if (!v.wrecked && v.hp <= 0f) destroyVehicle(v, false);
+            if ((v.wrecked || v.burn > 0f) && particles.size() < 700 && rng.nextFloat() < dt * 6f
+                    && Math.abs(v.x - posX) + Math.abs(v.z - posZ) < 220f) {
+                Particle pt = new Particle();
+                pt.x = v.x + (rng.nextFloat() - 0.5f); pt.y = v.y + VehicleTypes.HEIGHT[v.type] * 0.7f; pt.z = v.z + (rng.nextFloat() - 0.5f);
+                pt.vx = (rng.nextFloat() - 0.5f) * 0.6f; pt.vy = 1.6f + rng.nextFloat(); pt.vz = (rng.nextFloat() - 0.5f) * 0.6f;
+                pt.maxLife = pt.life = 1.6f; pt.size = 0.35f + rng.nextFloat() * 0.3f;
+                boolean fire = v.wrecked && rng.nextFloat() < 0.35f;
+                pt.r = fire ? 1f : 0.16f; pt.g = fire ? 0.45f : 0.15f; pt.b = fire ? 0.08f : 0.15f;
+                particles.add(pt);
+            }
+        }
+        if (rakshas != null && screen == SCREEN_PLAYING) rakshas.update(dt);
+    }
+
+    private void bounceFx(Grenade g) {
+        if (sound != null) sound.playBounce((float) Math.hypot(posX - g.x, posZ - g.z));
+    }
+
+    public synchronized void openStash() {
+        Stash st = nearStash;
+        if (st == null || st.opened) return;
+        st.opened = true;
+        int c = st.tier >= 2 ? 300 : (st.tier == 1 ? 200 : 140);
+        int[] pool = st.tier >= 2 ? new int[]{Level.PK_AWM, Level.PK_SCAR, Level.PK_VEST, Level.PK_HELMET, Level.PK_FRAG}
+                : new int[]{Level.PK_SCAR, Level.PK_MEDKIT, Level.PK_GLOO, Level.PK_SMOKE, Level.PK_FRAG, Level.PK_VEST};
+        for (int i = 0; i < 3; i++) {
+            Pickup p = new Pickup();
+            p.type = pool[rng.nextInt(pool.length)];
+            float a = st.yaw + 1.2f + i * 0.9f;
+            p.x = st.x + (float) Math.sin(a) * 1.3f; p.z = st.z + (float) Math.cos(a) * 1.3f;
+            p.y = computeSupportY(p.x, st.y + 0.8f, p.z, false);
+            p.premium = true; p.respawnTimer = 1e9f;
+            pickups.add(p);
+        }
+        if (sound != null) { sound.playCreak(); sound.playCrateOpen(); }
+        spawnBurst(st.x, st.y + 0.6f, st.z, 16, 1f, 0.82f, 0.25f);
+        addCoins(c, "HIDDEN STASH FOUND!");
+    }
+
+    public synchronized void setShopOpen(boolean open) {
+        shopOpen = open && nearKiosk != null;
+        if (sound != null) sound.uiConfirm();
+    }
+
+    public synchronized void buyItem(int idx) {
+        if (!shopOpen || idx < 0 || idx >= SHOP_NAMES.length) return;
+        int price = SHOP_PRICE[idx];
+        if (coins < price) { shopMsg = "NOT ENOUGH COINS (" + coins + "/" + price + ")"; shopMsgT = 2f; if (sound != null) sound.playTick(); return; }
+        int arg = SHOP_ARG[idx];
+        switch (SHOP_KIND[idx]) {
+            case 0: equipLootWeapon(arg, arg == W_AWM ? 15 : 90, SHOP_NAMES[idx] + " PURCHASED!"); break;
+            case 1:
+                reserveAmmo[W_SHOTGUN] += 16; reserveAmmo[W_MP40] += 120; reserveAmmo[W_SCAR] += 120; reserveAmmo[W_AWM] += 12;
+                break;
+            case 2: if (medkitCount >= MED_CAP) { shopMsg = "MEDKITS FULL"; shopMsgT = 2f; return; } medkitCount = Math.min(MED_CAP, medkitCount + 2); break;
+            case 3: vestLevel = 3; vestHp = 100f; break;
+            case 4: helmetLevel = 3; helmetHp = 100f; break;
+            case 5: if (glooCount >= GLOO_CAP) { shopMsg = "SHIELD WALLS FULL"; shopMsgT = 2f; return; } glooCount = Math.min(GLOO_CAP, glooCount + 3); break;
+            case 6: fragCount = Math.min(FRAG_CAP, fragCount + 2); break;
+            case 7: smokeCount = Math.min(SMOKE_CAP, smokeCount + 2); break;
+            case 8: {
+                Kiosk k = nearKiosk;
+                Vehicle v = new Vehicle();
+                v.type = arg;
+                float fx = (float) Math.sin(k.yaw), fz = (float) Math.cos(k.yaw);
+                float off = 4.5f + VehicleTypes.HALF_L[arg] * 0.5f;
+                v.x = k.x + fx * off; v.z = k.z + fz * off;
+                v.yaw = k.yaw + 1.5708f;
+                v.y = groundY(v.x, v.z);
+                v.hp = v.maxHp = VehicleTypes.HP[arg];
+                vehicles.add(v);
+                spawnBurst(v.x, v.y + 1f, v.z, 20, 1f, 0.8f, 0.3f);
+                break;
+            }
+            case 9: {
+                if (br == null) { shopMsg = "AIRDROPS ONLY ON ERANGEL"; shopMsgT = 2f; return; }
+                br.callAirdrop(nearKiosk.x + 12f, nearKiosk.z + 12f);
+                break;
+            }
+        }
+        coins -= price;
+        shopMsg = SHOP_NAMES[idx] + " PURCHASED!"; shopMsgT = 2f;
+        if (sound != null) { sound.playCoin(); sound.uiConfirm(); }
     }
 }

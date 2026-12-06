@@ -150,6 +150,12 @@ public class Level {
         public final List<float[]> vehicles = new ArrayList<float[]>(); // {type(0=Jeep,1=Pickup), x, z, yaw}
         public final List<float[]> decor = new ArrayList<float[]>();    // visual-only {x0,y0,z0,x1,y1,z1,kind}
         public final List<float[]> roofs = new ArrayList<float[]>();    // pitched hip roofs {x0,z0,x1,z1,yBase,rise}
+        // ---- v7 Bharat Battle Royale
+        public final List<float[]> kiosks = new ArrayList<float[]>();   // GX shop terminals {x, y, z, yaw}
+        public final List<float[]> stashes = new ArrayList<float[]>();  // hidden loot chests {x, y, z, yaw, tier}
+        public final List<float[]> deco = new ArrayList<float[]>();     // landmark meshes {meshId, x, y, z, yaw, scale}
+        public final List<String> landmarkNames = new ArrayList<String>();
+        public final List<float[]> landmarks = new ArrayList<float[]>(); // {x, z, r}
     }
 
     // Pickup type IDs:
@@ -165,6 +171,9 @@ public class Level {
     public static final int PK_GLOO = 6;
     public static final int PK_VEST = 7;
     public static final int PK_HELMET = 8;
+    public static final int PK_COIN = 9;      // v7: bag of coins (value in Pickup.value)
+    public static final int PK_FRAG = 10;     // v7: 2x frag grenade
+    public static final int PK_SMOKE = 11;    // v7: 2x smoke grenade
 
     // Visual-only architectural detail collected while building (window frames, sills, shutters, door frames, roofs)
     static final List<float[]> PENDING_DECOR = new ArrayList<float[]>();

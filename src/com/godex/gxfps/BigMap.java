@@ -152,15 +152,21 @@ public final class BigMap {
             d.roads.add(f);
         }
 
+        // v7: Bhoot Bangla haunted mansion + graveyard (before loot roll so its rooms get tier-2 loot)
+        addHauntedHouse(m, d, t, rng);
+
         // loot: every building interior spot gets a weighted roll (military & school = high tier)
         for (int i = 0; i < d.lootSpots.size(); i++) {
             float[] s = d.lootSpots.get(i);
             int tier = (int) s[3];
-            float chance = tier >= 2 ? 0.92f : (tier == 1 ? 0.78f : 0.62f);
+            // v7: much richer floor loot so every landing finds gear
+            float chance = tier >= 2 ? 1.0f : (tier == 1 ? 0.95f : 0.86f);
             if (rng.nextFloat() > chance) continue;
             int pk = rollLoot(rng, tier);
             m.pickups.add(new float[]{pk, s[0], s[1], s[2]});
-            if (rng.nextFloat() < 0.35f) m.pickups.add(new float[]{Level.PK_AMMO, s[0] + 0.9f, s[1], s[2] + 0.5f});
+            if (rng.nextFloat() < 0.55f) m.pickups.add(new float[]{Level.PK_AMMO, s[0] + 0.9f, s[1], s[2] + 0.5f});
+            if (rng.nextFloat() < 0.45f) m.pickups.add(new float[]{rollLoot(rng, tier), s[0] - 0.8f, s[1], s[2] - 0.6f});
+            if (rng.nextFloat() < 0.30f) m.pickups.add(new float[]{Level.PK_COIN, s[0] + 0.4f, s[1], s[2] - 1.0f});
         }
 
         // spawns = POI centres (used by TDM/fallback logic)
@@ -170,6 +176,20 @@ public final class BigMap {
 
         partitionChunks(m, t);
         m.grid = new SpatialGrid(m, 8f);
+        // v7 content that needs the broadphase for placement
+        addKiosks(m, d, t);
+        addStashes(m, d, t, new Random(9091L));
+        addStreetLoot(m, d, t, new Random(5150L));
+        addExtraVehicles(m, d, t, new Random(7777L));
+        m.grid = new SpatialGrid(m, 8f);    // rebuilt: kiosks/landmarks added collision props
+        {
+            int[] cnt = new int[VehicleTypes.COUNT];
+            StringBuilder sb = new StringBuilder();
+            for (float[] v : m.vehicles) { int ty = VehicleTypes.clampType((int) v[0]); if (cnt[ty]++ == 0) sb.append(VehicleTypes.NAME[ty]).append('@').append((int) v[1]).append(',').append((int) v[2]).append(' '); }
+            android.util.Log.i("GXV7", "vehicles=" + m.vehicles.size() + " kiosks=" + m.kiosks.size() + " stashes=" + m.stashes.size()
+                    + " pickups=" + m.pickups.size() + " deco=" + m.deco.size() + " types=" + java.util.Arrays.toString(cnt));
+            android.util.Log.i("GXV7", "first: " + sb);
+        }
         return m;
     }
 
@@ -194,10 +214,14 @@ public final class BigMap {
             if (v < 48) return Level.PK_HELMET;
             if (v < 60) return Level.PK_MEDKIT;
             if (v < 70) return Level.PK_GLOO;
-            if (v < 80) return Level.PK_MP40;
+            if (v < 76) return Level.PK_MP40;
+            if (v < 84) return Level.PK_FRAG;
+            if (v < 90) return Level.PK_COIN;
             return Level.PK_AMMO;
         }
-        if (v < 22) return Level.PK_AMMO;
+        if (v < 18) return Level.PK_AMMO;
+        if (v < 22) return Level.PK_COIN;
+        if (v < 25) return r.nextBoolean() ? Level.PK_FRAG : Level.PK_SMOKE;
         if (v < 38) return Level.PK_MEDKIT;
         if (v < 49) return Level.PK_MP40;
         if (v < 58) return Level.PK_SHOTGUN;
@@ -210,13 +234,14 @@ public final class BigMap {
 
     // ------------------------------------------------------------------ building instancing
     private static final int[] HOUSE_TEX = {1, 2, 4, 1};
+    private static int OVERRIDE_TEX = -1;
 
     private static void instantiate(Level.MapDef g, int type, float x, float z, int rot, float by, int variant, int tier, Random rng) {
         Level.MapDef loc = new Level.MapDef();
         Level.PENDING_DECOR.clear();
         Level.PENDING_ROOFS.clear();
         LOOT.clear();
-        int tex = HOUSE_TEX[variant & 3];
+        int tex = OVERRIDE_TEX > 0 ? OVERRIDE_TEX : HOUSE_TEX[variant & 3];
         switch (type) {
             case 0: {
                 float W = 10.5f, D = 9.0f;
@@ -232,7 +257,7 @@ public final class BigMap {
             }
             case 2: hut(loc, 6.5f, 5.5f, tex); break;
             case 3: warehouse(loc, 18f, 12f); break;
-            case 4: apartment(loc, 12f, 10f, (variant & 1) == 0 ? 6 : tex); break;
+            case 4: apartment(loc, 12f, 10f, OVERRIDE_TEX > 0 ? OVERRIDE_TEX : ((variant & 1) == 0 ? 6 : tex)); break;
             case 5: school(loc); break;
             case 6: container(loc, variant); break;
             case 7: hangar(loc); break;
@@ -503,6 +528,285 @@ public final class BigMap {
     }
 
     // ------------------------------------------------------------------ chunk partition + far proxies
+    // ================================================================ v7 CONTENT
+    public static final int DECO_CRYPT = 0, DECO_GRAVESTONE = 1, DECO_GRAVE = 2, DECO_PUMPKIN = 3, DECO_SKULLPOST = 4, DECO_LANTERN = 5,
+            DECO_COFFIN = 6, DECO_ARCH = 7, DECO_GHOST = 8, DECO_FENCE = 9, DECO_FIRE = 10, DECO_STATUE = 11, DECO_COUNT = 12;
+
+    private static boolean wallsNear(Level.MapDef m, float x, float z, float r) {
+        if (m.grid != null) {
+            int[] q = QBUF;
+            int n = m.grid.query(SpatialGrid.CAT_WALL, x - r, z - r, x + r, z + r, q);
+            for (int i = 0; i < n; i++) {
+                Level.WallBox w = m.walls.get(q[i]);
+                if (x + r > w.x0 && x - r < w.x1 && z + r > w.z0 && z - r < w.z1) return true;
+            }
+            return false;
+        }
+        for (int i = 0; i < m.walls.size(); i++) {
+            Level.WallBox w = m.walls.get(i);
+            if (x + r > w.x0 && x - r < w.x1 && z + r > w.z0 && z - r < w.z1) return true;
+        }
+        return false;
+    }
+    private static final int[] QBUF = new int[1024];
+
+    private static boolean propsNear(Level.MapDef m, float x, float z, float r) {
+        if (m.grid == null) return false;
+        int n = m.grid.query(SpatialGrid.CAT_PROP, x - r, z - r, x + r, z + r, QBUF);
+        for (int i = 0; i < n; i++) {
+            Level.EnvProp p = m.props.get(QBUF[i]);
+            float dx = p.x - x, dz = p.z - z, rr = r + p.radius;
+            if (dx * dx + dz * dz < rr * rr) return true;
+        }
+        return false;
+    }
+
+    private static boolean flatLand(Terrain t, float x, float z, float r, float maxDelta) {
+        float h = t.height(x, z);
+        if (h < 0.4f) return false;
+        float a = t.height(x + r, z), b = t.height(x - r, z), c = t.height(x, z + r), e = t.height(x, z - r);
+        return Math.abs(a - b) < maxDelta && Math.abs(c - e) < maxDelta && Math.min(Math.min(a, b), Math.min(c, e)) > 0.3f;
+    }
+
+    private static boolean onRoad(Data d, float x, float z, float pad) {
+        for (float[] r : d.roads) {
+            for (int k = 1; k + 3 < r.length; k += 2) {
+                float ax = r[k], az = r[k + 1], bx = r[k + 2], bz = r[k + 3];
+                float vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz + 1e-4f;
+                float tt = Math.max(0f, Math.min(1f, ((x - ax) * vx + (z - az) * vz) / l2));
+                float px = ax + vx * tt - x, pz = az + vz * tt - z;
+                if (px * px + pz * pz < pad * pad) return true;
+            }
+        }
+        return false;
+    }
+
+    private static void collider(Level.MapDef m, Terrain t, float x, float z, float r) {
+        Level.EnvProp p = new Level.EnvProp(4, x, t.height(x, z), z, r);
+        p.kind = 0; p.scale = 1f;
+        m.props.add(p);
+    }
+
+    private static void deco(Level.MapDef m, Terrain t, int id, float x, float z, float yaw, float sc, float col) {
+        m.deco.add(new float[]{id, x, t.height(x, z) - 0.05f, z, yaw, sc});
+        if (col > 0f) collider(m, t, x, z, col * sc);
+    }
+
+    /** Bhoot Bangla: dark 3-storey mansion + timber wing, graveyard, crypt, skull posts, ghosts, stashes. */
+    private static void addHauntedHouse(Level.MapDef m, Data d, Terrain t, Random rng) {
+        float[][] cand = {{1260, 1660}, {2600, 1700}, {1450, 2650}, {2280, 2820}, {920, 1560}, {3020, 1480}, {1900, 980}, {2500, 3200}, {1150, 2300}};
+        float hx = -1, hz = -1;
+        for (float[] c : cand) {
+            for (int k = 0; k < 9 && hx < 0; k++) {
+                float x = c[0] + (k % 3 - 1) * 70f, z = c[1] + (k / 3 - 1) * 70f;
+                if (!flatLand(t, x, z, 24f, 4.5f)) continue;
+                if (wallsNear(m, x, z, 60f)) continue;
+                if (onRoad(d, x, z, 26f)) continue;
+                boolean poiClash = false;
+                for (Poi p : d.pois) if (Math.hypot(p.x - x, p.z - z) < p.r + 70f) { poiClash = true; break; }
+                if (poiClash) continue;
+                hx = x; hz = z;
+            }
+            if (hx >= 0) break;
+        }
+        if (hx < 0) { hx = 1260; hz = 1660; }
+        float by = t.height(hx, hz);
+        for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) by = Math.max(by, t.height(hx + i * 6f, hz + j * 6f));
+        by += 0.05f;
+        // flatten-visual plinth
+        m.decor.add(new float[]{hx - 15f, by - 3f, hz - 13f, hx + 15f, by + 0.02f, hz + 13f, 0});
+        OVERRIDE_TEX = 4;                                    // weathered bricks (chunk builder supports slots 1..11)
+        instantiate(m, 4, hx, hz - 2f, 0, by, 1, 2, rng);
+        OVERRIDE_TEX = 3;                                    // rusted corrugated wing
+        instantiate(m, 0, hx + 12.5f, hz - 1f, 1, by, 0, 2, rng);
+        instantiate(m, 1, hx - 11.5f, hz - 1.5f, 3, by, 1, 2, rng);
+        OVERRIDE_TEX = -1;
+        d.buildings.add(new float[]{13, hx, hz - 2f, 0, by, 12f, 10f, 2});
+        d.buildings.add(new float[]{14, hx + 12.5f, hz - 1f, 1, by, 9f, 10.5f, 2});
+        // graveyard in front (+Z)
+        float gz0 = hz + 12f;
+        for (int r = 0; r < 4; r++) for (int c = 0; c < 7; c++) {
+            float x = hx - 13f + c * 4.3f + (rng.nextFloat() - 0.5f) * 0.6f, z = gz0 + r * 4f + (rng.nextFloat() - 0.5f) * 0.6f;
+            if (Math.abs(x - hx) < 2.6f) continue;           // central path
+            deco(m, t, (r + c) % 3 == 0 ? DECO_GRAVE : DECO_GRAVESTONE, x, z, (float) Math.PI + (rng.nextFloat() - 0.5f) * 0.35f, 1f, 0.45f);
+        }
+        deco(m, t, DECO_CRYPT, hx + 20f, hz + 22f, -1.5708f, 1f, 2.9f);
+        deco(m, t, DECO_ARCH, hx, hz + 31f, 0f, 1f, 0f);
+        collider(m, t, hx - 2.1f, hz + 31f, 0.45f); collider(m, t, hx + 2.1f, hz + 31f, 0.45f);
+        for (int i = 0; i < 12; i++) {
+            float x = hx - 3.2f - i * 1.05f, x2 = hx + 3.2f + i * 1.05f;
+            deco(m, t, DECO_FENCE, x, hz + 31f, 0f, 1f, 0f);
+            deco(m, t, DECO_FENCE, x2, hz + 31f, 0f, 1f, 0f);
+        }
+        float[][] posts = {{-16, 30}, {16, 30}, {-16, 8}, {16, 8}, {-5, 10}, {5, 10}};
+        for (float[] pp : posts) deco(m, t, DECO_SKULLPOST, hx + pp[0], hz + pp[1], rng.nextFloat() * 6f, 1f, 0.35f);
+        for (int i = 0; i < 10; i++) {
+            float a = i * 0.63f;
+            deco(m, t, i % 3 == 0 ? DECO_LANTERN : DECO_PUMPKIN, hx + (float) Math.sin(a) * 9f, hz + 9f + (float) Math.cos(a) * 2.5f, rng.nextFloat() * 6f, 1f, 0f);
+        }
+        deco(m, t, DECO_FIRE, hx - 3f, hz + 8.5f, 0f, 1f, 0.3f);
+        deco(m, t, DECO_FIRE, hx + 3f, hz + 8.5f, 0f, 1f, 0.3f);
+        deco(m, t, DECO_COFFIN, hx + 18f, hz + 14f, 0.4f, 1.2f, 0.8f);
+        deco(m, t, DECO_COFFIN, hx - 19f, hz + 16f, -0.3f, 1.2f, 0.8f);
+        for (int i = 0; i < 4; i++) {   // floating ghosts (animated in the renderer)
+            float a = i * 1.57f;
+            m.deco.add(new float[]{DECO_GHOST, hx + (float) Math.sin(a) * 14f, by + 2.2f + i * 0.7f, hz + 14f + (float) Math.cos(a) * 9f, a, 1f});
+        }
+        // hidden stashes in & around the mansion (tier 2)
+        m.stashes.add(new float[]{hx + 4.5f, by + 6.02f, hz - 5.5f, 0.3f, 2});
+        m.stashes.add(new float[]{hx + 20f, t.height(hx + 20f, hz + 26f), hz + 26f, 3.1f, 2});
+        m.stashes.add(new float[]{hx - 19f, t.height(hx - 19f, hz + 20f), hz + 20f, 1.2f, 2});
+        m.landmarkNames.add("BHOOT BANGLA");
+        m.landmarks.add(new float[]{hx, hz, 40f});
+
+        // GX Victory Statue: a 16 m golden soldier on a hill plinth
+        float[][] sc = {{2050, 2800}, {1700, 1250}, {2850, 2200}, {1200, 1900}, {3300, 3300}};
+        for (float[] c : sc) {
+            if (!flatLand(t, c[0], c[1], 9f, 3f) || wallsNear(m, c[0], c[1], 25f) || onRoad(d, c[0], c[1], 12f)) continue;
+            float sy = t.height(c[0], c[1]);
+            m.walls.add(new Level.WallBox(c[0] - 4f, sy - 2f, c[1] - 4f, c[0] + 4f, sy + 2.4f, c[1] + 4f, 6));
+            m.walls.add(new Level.WallBox(c[0] - 5.5f, sy - 2f, c[1] - 5.5f, c[0] + 5.5f, sy + 0.8f, c[1] + 5.5f, 6));
+            m.deco.add(new float[]{DECO_STATUE, c[0], sy + 2.4f, c[1], (float) Math.PI * 0.25f, 9f});
+            m.landmarkNames.add("GX VICTORY STATUE");
+            m.landmarks.add(new float[]{c[0], c[1], 12f});
+            m.pickups.add(new float[]{Level.PK_AWM, c[0] + 6.5f, sy + 0.05f, c[1]});
+            m.pickups.add(new float[]{Level.PK_COIN, c[0] - 6.5f, sy + 0.05f, c[1]});
+            break;
+        }
+    }
+
+    /** One GX shop terminal per POI, on free flat ground near the centre. */
+    private static void addKiosks(Level.MapDef m, Data d, Terrain t) {
+        for (Poi p : d.pois) {
+            for (int k = 0; k < 40; k++) {
+                float a = k * 2.399f, rr = 6f + k * p.r * 0.018f;
+                float x = p.x + (float) Math.sin(a) * rr, z = p.z + (float) Math.cos(a) * rr;
+                if (!flatLand(t, x, z, 2.5f, 1.2f) || wallsNear(m, x, z, 3.2f) || propsNear(m, x, z, 2.5f)) continue;
+                float yaw = (float) Math.atan2(p.x - x, p.z - z);
+                if (k == 0) yaw = 0f;
+                m.kiosks.add(new float[]{x, t.height(x, z), z, yaw});
+                collider(m, t, x, z, 0.85f);
+                break;
+            }
+        }
+    }
+
+    /** Hidden loot stashes: tucked beside trees and rocks on the outskirts of every POI. */
+    private static void addStashes(Level.MapDef m, Data d, Terrain t, Random rng) {
+        for (Poi p : d.pois) {
+            int want = 2 + (p.r > 150f ? 1 : 0);
+            for (int k = 0, got = 0; k < 120 && got < want; k++) {
+                float a = rng.nextFloat() * 6.283f, rr = p.r * (1.05f + rng.nextFloat() * 0.9f);
+                float x = p.x + (float) Math.sin(a) * rr, z = p.z + (float) Math.cos(a) * rr;
+                if (!flatLand(t, x, z, 1.5f, 1.4f)) continue;
+                // hide next to a tree / rock
+                int n = m.grid.query(SpatialGrid.CAT_PROP, x - 18f, z - 18f, x + 18f, z + 18f, QBUF);
+                Level.EnvProp best = null;
+                for (int i = 0; i < n; i++) { Level.EnvProp e = m.props.get(QBUF[i]); if (e.type <= 1) { best = e; break; } }
+                if (best == null) continue;
+                float sx = best.x + (float) Math.sin(a) * (best.radius + 0.9f), sz = best.z + (float) Math.cos(a) * (best.radius + 0.9f);
+                if (wallsNear(m, sx, sz, 1.2f) || t.height(sx, sz) < 0.4f) continue;
+                m.stashes.add(new float[]{sx, t.height(sx, sz), sz, rng.nextFloat() * 6.283f, p.kind.equals("military") ? 2 : (rng.nextFloat() < 0.3f ? 1 : 0)});
+                got++;
+            }
+        }
+    }
+
+    /** Extra outdoor loot on POI streets so landing zones are rich. */
+    private static void addStreetLoot(Level.MapDef m, Data d, Terrain t, Random rng) {
+        for (Poi p : d.pois) {
+            int want = 6 + (int) (p.r / 40f);
+            for (int k = 0, got = 0; k < want * 6 && got < want; k++) {
+                float a = rng.nextFloat() * 6.283f, rr = (float) Math.sqrt(rng.nextFloat()) * p.r;
+                float x = p.x + (float) Math.sin(a) * rr, z = p.z + (float) Math.cos(a) * rr;
+                if (t.height(x, z) < 0.4f || wallsNear(m, x, z, 0.8f) || propsNear(m, x, z, 0.6f)) continue;
+                m.pickups.add(new float[]{rollLoot(rng, tierAt(d, x, z)), x, t.height(x, z) + 0.02f, z});
+                got++;
+            }
+        }
+    }
+
+    /** v7: fill Erangel with 100+ vehicles of 15 types (towns, roads, military, coast). */
+    private static void addExtraVehicles(Level.MapDef m, Data d, Terrain t, Random rng) {
+        // re-skin some of the layout's jeeps/pickups for variety
+        for (int i = 0; i < m.vehicles.size(); i++) {
+            float[] v = m.vehicles.get(i);
+            if (i % 3 == 1) v[0] = VehicleTypes.SEDAN;
+            else if (i % 5 == 2) v[0] = VehicleTypes.TEMPO;
+        }
+        int[] city = {VehicleTypes.SEDAN, VehicleTypes.TAXI, VehicleTypes.BUS, VehicleTypes.TEMPO, VehicleTypes.MOTO, VehicleTypes.CYCLE,
+                VehicleTypes.POLICE, VehicleTypes.AMBULANCE, VehicleTypes.TRUCK, VehicleTypes.SPORTS, VehicleTypes.TAXI, VehicleTypes.MOTO};
+        int[] village = {VehicleTypes.TEMPO, VehicleTypes.CYCLE, VehicleTypes.MOTO, VehicleTypes.PICKUP, VehicleTypes.JEEP, VehicleTypes.SEDAN, VehicleTypes.TRUCK, VehicleTypes.ARMORED, VehicleTypes.CYCLE};
+        int[] military = {VehicleTypes.TANK, VehicleTypes.ARMORED, VehicleTypes.TRUCK, VehicleTypes.JEEP, VehicleTypes.TANK, VehicleTypes.ARMORED};
+        int[] industrial = {VehicleTypes.TRUCK, VehicleTypes.ARMORED, VehicleTypes.PICKUP, VehicleTypes.TEMPO, VehicleTypes.MOTO, VehicleTypes.JEEP};
+        for (Poi p : d.pois) {
+            int[] pool = p.kind.equals("city") || p.kind.equals("town") || p.kind.equals("school") ? city
+                    : (p.kind.equals("military") || p.kind.equals("prison") ? military
+                    : (p.kind.startsWith("containers") || p.kind.equals("quarry") ? industrial : village));
+            int want = 2 + (p.r >= 150f ? 2 : 1) + (p.kind.equals("military") ? 3 : 0);
+            for (int k = 0, got = 0; k < 160 && got < want; k++) {
+                float a = rng.nextFloat() * 6.283f, rr = p.r * (0.25f + rng.nextFloat() * 1.0f);
+                float x = p.x + (float) Math.sin(a) * rr, z = p.z + (float) Math.cos(a) * rr;
+                int type = pool[(got + k) % pool.length];
+                if (tryPlaceVehicle(m, d, t, type, x, z, rng.nextFloat() * 6.283f, true)) got++;
+            }
+        }
+        // along roads: one every ~350 m
+        int ri = 0;
+        int[] roadPool = {VehicleTypes.SEDAN, VehicleTypes.MOTO, VehicleTypes.TRUCK, VehicleTypes.TEMPO, VehicleTypes.JEEP, VehicleTypes.BUS,
+                VehicleTypes.TAXI, VehicleTypes.PICKUP, VehicleTypes.SPORTS, VehicleTypes.ARMORED, VehicleTypes.POLICE, VehicleTypes.CYCLE};
+        for (float[] r : d.roads) {
+            float acc = 0f;
+            for (int k = 1; k + 3 < r.length; k += 2) {
+                float ax = r[k], az = r[k + 1], bx = r[k + 2], bz = r[k + 3];
+                float len = (float) Math.hypot(bx - ax, bz - az);
+                acc += len;
+                if (acc < 350f) continue;
+                acc = 0f;
+                float yaw = (float) Math.atan2(bx - ax, bz - az);
+                float nx = (float) Math.cos(yaw), nz = -(float) Math.sin(yaw);
+                float side = (ri & 1) == 0 ? 5.5f : -5.5f;
+                tryPlaceVehicle(m, d, t, roadPool[ri++ % roadPool.length], (ax + bx) * 0.5f + nx * side, (az + bz) * 0.5f + nz * side, yaw, false);
+            }
+        }
+        // speed boats on the coast / lakes (shallow water next to land)
+        int boats = 0;
+        for (int k = 0; k < 20000 && boats < 18; k++) {
+            float x = 120f + rng.nextFloat() * (m.worldSize - 240f), z = 120f + rng.nextFloat() * (m.worldSize - 240f);
+            float h = t.height(x, z);
+            if (h > -1.8f || h < -9f) continue;
+            boolean landNear = false;
+            float yaw = 0f;
+            for (int j = 0; j < 8; j++) {
+                float a = j * 0.785f;
+                if (t.height(x + (float) Math.sin(a) * 34f, z + (float) Math.cos(a) * 34f) > 0.4f) { landNear = true; yaw = a + (float) Math.PI * 0.5f; break; }
+            }
+            if (!landNear) continue;
+            boolean clash = false;
+            for (float[] v : m.vehicles) if (Math.abs(v[1] - x) + Math.abs(v[2] - z) < 60f) { clash = true; break; }
+            if (clash) continue;
+            m.vehicles.add(new float[]{VehicleTypes.BOAT, x, z, yaw});
+            boats++;
+        }
+    }
+
+    private static boolean tryPlaceVehicle(Level.MapDef m, Data d, Terrain t, int type, float x, float z, float yaw, boolean poi) {
+        float hl = VehicleTypes.HALF_L[type], hw = VehicleTypes.HALF_W[type];
+        if (x < 30f || z < 30f || x > m.worldSize - 30f || z > m.worldSize - 30f) return false;
+        if (!flatLand(t, x, z, Math.max(hl, 1.5f), type == VehicleTypes.TANK ? 2.0f : 1.1f)) return false;
+        float fx = (float) Math.sin(yaw), fz = (float) Math.cos(yaw);
+        for (int k = -1; k <= 1; k++) {
+            float px = x + fx * hl * k, pz = z + fz * hl * k;
+            if (wallsNear(m, px, pz, hw + 0.8f) || propsNear(m, px, pz, hw + 0.5f)) return false;
+        }
+        for (float[] v : m.vehicles) {
+            float dx = v[1] - x, dz = v[2] - z;
+            if (dx * dx + dz * dz < (hl + 6f) * (hl + 6f)) return false;
+        }
+        m.vehicles.add(new float[]{type, x, z, yaw});
+        return true;
+    }
+
     private static void partitionChunks(Level.MapDef m, Terrain t) {
         Data d = m.big;
         int C = t.chunks;
@@ -520,6 +824,7 @@ public final class BigMap {
 
         FloatBag[] tb = fbags(NC), tp = fbags(NC), rk = fbags(NC);
         for (Level.EnvProp p : m.props) {
+            if (p.type >= 4) continue;          // v7 collision-only props (landmarks, kiosks)
             int c = cidx(C, cs, p.x, p.z);
             FloatBag bag = p.type == 1 ? rk[c] : (p.kind == 1 ? tp[c] : tb[c]);
             bag.add(p.x); bag.add(p.y); bag.add(p.z); bag.add(p.scale);
@@ -532,12 +837,13 @@ public final class BigMap {
         for (float[] b : d.buildings) {
             int type = (int) b[0];
             float x = b[1], z = b[2], by = b[4], bw = b[5], bd = b[6];
-            float hgt = type == 4 ? 9.3f : (type == 5 || type == 11 ? 6.9f : (type == 7 ? 9.3f : (type == 3 ? 6.6f : (type == 0 ? 6.2f : (type == 6 ? 2.6f : (type == 8 ? 6.2f : 3.2f))))));
+            float hgt = type == 13 ? 9.3f : type == 14 ? 6.2f : type == 4 ? 9.3f : (type == 5 || type == 11 ? 6.9f : (type == 7 ? 9.3f : (type == 3 ? 6.6f : (type == 0 ? 6.2f : (type == 6 ? 2.6f : (type == 8 ? 6.2f : 3.2f))))));
             float r = 0.86f, g = 0.80f, bl = 0.66f;
             if (type == 3 || type == 7) { r = 0.62f; g = 0.66f; bl = 0.68f; }
             else if (type == 6) { r = 0.75f; g = 0.30f; bl = 0.18f; }
             else if (type == 5) { r = 0.70f; g = 0.40f; bl = 0.32f; }
             else if (type == 4 || type == 9 || type == 11) { r = 0.70f; g = 0.70f; bl = 0.68f; }
+            if (type == 13 || type == 14) { r = 0.26f; g = 0.22f; bl = 0.24f; }   // Bhoot Bangla
             int c = cidx(C, cs, x, z);
             proxyBox(px[c], x, by + hgt * 0.5f, z, bw, hgt, bd, r, g, bl);
             if (type == 0 || type == 1 || type == 2 || type == 3)

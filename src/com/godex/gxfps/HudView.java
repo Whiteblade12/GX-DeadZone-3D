@@ -70,6 +70,18 @@ public class HudView extends View {
     // ---- in-game
     private final RectF rPause = new RectF(), rCamMode = new RectF(), rWeaponCard = new RectF(), rMinimap = new RectF(),
             rDriveBtn = new RectF(), rCrateBtn = new RectF(), rAirBtn = new RectF();
+    // v7: stash / shop context buttons, grenade swap pill, shop modal
+    // v7 Gold Royale (lobby lucky draw)
+    private final RectF rGoldCard = new RectF(), rRoyaleSpin = new RectF(), rRoyaleBack = new RectF();
+    private final RectF[] rSkinBtn = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
+    private boolean royaleOpen = false;
+    private int royaleTarget = -1;
+    private long royaleStartNs = 0L;
+    private float royaleShownResult = 0f;
+    private static final float ROYALE_SPIN_S = 3.4f;
+    private final RectF rStashBtn = new RectF(), rShopBtn = new RectF(), rNadeSwap = new RectF(), rShopClose = new RectF();
+    private final RectF[] rShopItem = new RectF[GameState.SHOP_NAMES.length];
+    { for (int i = 0; i < rShopItem.length; i++) rShopItem[i] = new RectF(); }
     private final RectF[] rSlotPills = new RectF[5];
     private final RectF[] rCtl = new RectF[HudLayout.COUNT];
     private boolean mapOpen = false;
@@ -173,6 +185,7 @@ public class HudView extends View {
                 case GameState.SCREEN_LOBBY:
                     drawLobby(c, w, h);
                     if (modePicker) drawModePicker(c, w, h);
+                    else if (royaleOpen) drawGoldRoyale(c, w, h);
                     break;
                 case GameState.SCREEN_HOWTO: drawHowTo(c, w, h); break;
                 case GameState.SCREEN_SETTINGS:
@@ -225,13 +238,13 @@ public class HudView extends View {
     private void drawSplash(Canvas c, int w, int h) {
         float t = gs.splashTimer, u = Math.min(w, h);
         c.drawColor(Color.BLACK);
-        float fadeOut = t > 3.5f ? Math.max(0f, 1f - (t - 3.5f) / 0.7f) : 1f;
-        float a = Math.min(1f, t / 1.0f) * fadeOut;
-        if (emblem != null) {
+        // phase 1 (0 - 3.2 s): GX Studio emblem; phase 2 (3.0 - 6.0 s): BHARAT BATTLE ROYALE title
+        float out1 = t > 2.8f ? Math.max(0f, 1f - (t - 2.8f) / 0.5f) : 1f;
+        float a = Math.min(1f, t / 1.0f) * out1;
+        if (emblem != null && a > 0f) {
             float k = 0.86f + 0.14f * (1f - (float) Math.pow(1f - Math.min(1f, t / 1.4f), 3));
             float eh = u * 0.62f * k, ew = eh * emblem.getWidth() / (float) emblem.getHeight();
             float cy = h * 0.42f;
-            // glow pulse behind
             float pulse = 0.6f + 0.4f * (float) Math.sin(t * 3.2f);
             p.setShader(new RadialGradient(w * 0.5f, cy, eh * 0.55f,
                     Color.argb((int) (120 * a * pulse), 255, 140, 30), Color.argb(0, 255, 140, 30), Shader.TileMode.CLAMP));
@@ -241,7 +254,6 @@ public class HudView extends View {
             bp.setAlpha((int) (255 * a));
             c.drawBitmap(emblem, null, dst, bp);
             bp.setAlpha(255);
-            // light sweep across the emblem
             if (t > 0.9f && t < 2.2f) {
                 float sx = w * 0.5f - ew * 0.5f + ew * ((t - 0.9f) / 1.3f) * 1.4f - ew * 0.2f;
                 p.setShader(new LinearGradient(sx - u * 0.06f, 0, sx + u * 0.06f, 0,
@@ -249,12 +261,63 @@ public class HudView extends View {
                 c.drawRect(dst, p);
                 p.setShader(null);
             }
+            float ta = Math.max(0f, Math.min(1f, (t - 1.2f) / 0.8f)) * out1;
+            ui.spaced(c, "GX STUDIO", w * 0.5f, h * 0.83f, u * 0.075f, u * 0.028f, Color.argb((int) (255 * ta), 255, 214, 120));
+            float sa = Math.max(0f, Math.min(1f, (t - 2.0f) / 0.5f)) * out1;
+            ui.spaced(c, "PRESENTS", w * 0.5f, h * 0.91f, u * 0.026f, u * 0.02f, Color.argb((int) (220 * sa), 200, 210, 225));
         }
-        float ta = Math.max(0f, Math.min(1f, (t - 1.2f) / 0.8f)) * fadeOut;
-        ui.spaced(c, "GX STUDIO", w * 0.5f, h * 0.83f, u * 0.075f, u * 0.028f, Color.argb((int) (255 * ta), 255, 214, 120));
-        float sa = Math.max(0f, Math.min(1f, (t - 2.0f) / 0.6f)) * fadeOut;
-        ui.spaced(c, "PRESENTS", w * 0.5f, h * 0.91f, u * 0.026f, u * 0.02f, Color.argb((int) (220 * sa), 200, 210, 225));
-        if (t > 1.5f) ui.text(c, "TAP TO SKIP", w * 0.97f, h * 0.96f, u * 0.022f, Color.argb((int) (120 * fadeOut), 255, 255, 255), Paint.Align.RIGHT, false);
+        if (t > 3.0f) {
+            float k2 = Math.min(1f, (t - 3.0f) / 0.9f);
+            float out2 = t > 5.4f ? Math.max(0f, 1f - (t - 5.4f) / 0.6f) : 1f;
+            float a2 = k2 * out2;
+            p.setShader(new RadialGradient(w * 0.5f, h * 0.48f, u * 0.9f,
+                    Color.argb((int) (90 * a2), 255, 120, 20), Color.argb(0, 0, 0, 0), Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, h, p);
+            p.setShader(null);
+            float scale = 1.25f - 0.25f * (1f - (float) Math.pow(1f - k2, 3));
+            drawGameTitle(c, w * 0.5f, h * 0.47f, u * 0.13f * scale, a2);
+            if (emblem != null) {
+                float eh = u * 0.14f, ew = eh * emblem.getWidth() / (float) emblem.getHeight();
+                dst.set(w * 0.5f - ew * 0.5f, h * 0.70f, w * 0.5f + ew * 0.5f, h * 0.70f + eh);
+                bp.setAlpha((int) (255 * a2));
+                bp.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SCREEN));
+                c.drawBitmap(emblem, null, dst, bp);
+                bp.setXfermode(null);
+                bp.setAlpha(255);
+            }
+            ui.spaced(c, "BY GX STUDIO", w * 0.5f, h * 0.92f, u * 0.026f, u * 0.016f, Color.argb((int) (220 * a2), 255, 214, 120));
+        }
+        if (t > 1.5f) ui.text(c, "TAP TO SKIP", w * 0.97f, h * 0.96f, u * 0.022f, Color.argb(120, 255, 255, 255), Paint.Align.RIGHT, false);
+    }
+
+    /** "BHARAT" in a saffron-white-green sweep over "BATTLE ROYALE" in gold. */
+    private void drawGameTitle(Canvas c, float cx, float cy, float size, float alpha) {
+        if (alpha <= 0f) return;
+        tp.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTextSize(size);
+        tp.setLetterSpacing(0.08f);
+        float tw = tp.measureText("BHARAT");
+        int al = (int) (255 * alpha);
+        // shadow
+        tp.setShader(null);
+        tp.setColor(Color.argb((int) (160 * alpha), 0, 0, 0));
+        c.drawText("BHARAT", cx + size * 0.04f, cy + size * 0.04f, tp);
+        tp.setShader(new LinearGradient(cx - tw * 0.5f, 0, cx + tw * 0.5f, 0,
+                new int[]{Color.argb(al, 255, 140, 30), Color.argb(al, 255, 190, 90), Color.argb(al, 255, 255, 255), Color.argb(al, 120, 220, 110), Color.argb(al, 30, 160, 60)},
+                new float[]{0f, 0.25f, 0.5f, 0.75f, 1f}, Shader.TileMode.CLAMP));
+        c.drawText("BHARAT", cx, cy, tp);
+        tp.setShader(null);
+        tp.setLetterSpacing(0.18f);
+        tp.setTextSize(size * 0.42f);
+        tp.setColor(Color.argb((int) (160 * alpha), 0, 0, 0));
+        c.drawText("BATTLE ROYALE", cx + size * 0.025f, cy + size * 0.62f + size * 0.025f, tp);
+        tp.setShader(new LinearGradient(0, cy + size * 0.3f, 0, cy + size * 0.66f,
+                Color.argb(al, 255, 236, 160), Color.argb(al, 230, 160, 40), Shader.TileMode.CLAMP));
+        c.drawText("BATTLE ROYALE", cx, cy + size * 0.62f, tp);
+        tp.setShader(null);
+        tp.setLetterSpacing(0f);
+        tp.setTypeface(Typeface.DEFAULT);
     }
 
     // ================================================================ LOADING
@@ -270,18 +333,26 @@ public class HudView extends View {
         c.drawRect(0, 0, w, h * 0.2f, p);
         p.setShader(null);
 
-        // header: emblem + mode
+        // header: big GX Studio logo (pulsing glow) + game title
         if (emblem != null) {
-            float eh = u * 0.13f, ew = eh * emblem.getWidth() / (float) emblem.getHeight();
-            dst.set(w * 0.02f, h * 0.03f, w * 0.02f + ew, h * 0.03f + eh);
+            float eh = u * 0.30f, ew = eh * emblem.getWidth() / (float) emblem.getHeight();
+            float ex = w * 0.02f, ey = h * 0.02f;
+            float pulse = 0.55f + 0.45f * (float) Math.sin(t * 2.6f);
+            p.setShader(new RadialGradient(ex + ew * 0.5f, ey + eh * 0.5f, eh * 0.75f,
+                    Color.argb((int) (150 * pulse), 255, 140, 30), Color.argb(0, 255, 140, 30), Shader.TileMode.CLAMP));
+            c.drawCircle(ex + ew * 0.5f, ey + eh * 0.5f, eh * 0.75f, p);
+            p.setShader(null);
+            dst.set(ex, ey, ex + ew, ey + eh);
             bp.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SCREEN)); c.drawBitmap(emblem, null, dst, bp); bp.setXfermode(null);
+            ui.spaced(c, "GX STUDIO", ex + ew * 0.5f, ey + eh + u * 0.035f, u * 0.026f, u * 0.012f, UiKit.GOLD);
         }
+        drawGameTitle(c, w * 0.5f, h * 0.13f, u * 0.075f, 1f);
         String mode = Level.MODE_NAMES[Math.max(0, Math.min(Level.MODE_NAMES.length - 1, gs.gameMode))];
         String sub = gs.gameMode == Level.MODE_CLASSIC_BR ? "ERANGEL-X  \u2022  4 x 4 KM  \u2022  100 PLAYERS"
                 : Level.MODE_SUBS[Math.max(0, Math.min(Level.MODE_SUBS.length - 1, gs.gameMode))];
         if (gs.lanMatch) sub = "LAN PARTY  \u2022  " + gs.lan.playerCount() + " PLAYERS  \u2022  " + sub;
-        ui.text(c, mode, w * 0.97f, h * 0.09f, u * 0.05f, UiKit.GOLD, Paint.Align.RIGHT, false);
-        ui.text(c, sub, w * 0.97f, h * 0.15f, u * 0.026f, UiKit.TEXT, Paint.Align.RIGHT, false);
+        ui.text(c, mode, w * 0.97f, h * 0.30f, u * 0.042f, UiKit.GOLD, Paint.Align.RIGHT, false);
+        ui.text(c, sub, w * 0.97f, h * 0.355f, u * 0.024f, UiKit.TEXT, Paint.Align.RIGHT, false);
 
         // tip card
         int tip = (Math.abs(gs.tipIndex) + (int) (t / 5f)) % TIPS.length;
@@ -306,7 +377,7 @@ public class HudView extends View {
         p.setColor(UiKit.GOLD);
         rf2.set(w * 0.93f - u * 0.03f, h * 0.76f - u * 0.03f, w * 0.93f + u * 0.03f, h * 0.76f + u * 0.03f);
         c.drawArc(rf2, (t * 360f) % 360f, 260f, false, p);
-        ui.text(c, "GX STUDIO", w * 0.5f, h * 0.97f, u * 0.018f, Color.argb(120, 255, 255, 255), Paint.Align.CENTER, false);
+        ui.text(c, "BHARAT BATTLE ROYALE  \u2022  GX STUDIO", w * 0.5f, h * 0.97f, u * 0.018f, Color.argb(130, 255, 255, 255), Paint.Align.CENTER, false);
     }
 
     // ================================================================ PREMIUM LOBBY
@@ -358,7 +429,7 @@ public class HudView extends View {
         ui.panel(c, rf, u * 0.012f, 0, 0.75f);
         c.save();
         c.clipRect(rf);
-        String tick = "NEW  \u2022  v6.0 ERANGEL-X: 4x4 KM ISLAND, 100 PLAYERS, PLANE DROP & PARACHUTES   \u2022   GX SHIELD WALL   \u2022   LAN PARTY UP TO 8 PLAYERS   \u2022   TRAINING GROUND   \u2022   CUSTOM HUD   ";
+        String tick = "BHARAT BATTLE ROYALE v7.0  \u2022  RAKSHAS BOSSES   \u2022   190+ VEHICLES: TANK, BUS, TEMPO, BIKE, BOAT   \u2022   GRENADES & SMOKE   \u2022   SHOPS & COINS   \u2022   HIDDEN LOOT   \u2022   BHOOT BANGLA   \u2022   GOLD ROYALE   ";
         tp.setTextSize(u * 0.024f);
         float tw = tp.measureText(tick);
         float off = (t * u * 0.08f) % tw;
@@ -451,6 +522,118 @@ public class HudView extends View {
         // ---- START
         rStart.set(w * 0.695f, h * 0.74f, w * 0.985f, h * 0.935f);
         ui.goldButton(c, rStart, "START", gs.gameMode == Level.MODE_CLASSIC_BR ? "100 PLAYERS \u2022 SOLO" : "MATCHMAKING", t, pressed(rStart));
+
+        // ---- v7 Gold Royale card + gold balance
+        rGoldCard.set(w * 0.765f, h * 0.27f, w * 0.985f, h * 0.465f);
+        c.save();
+        if (pressed(rGoldCard)) c.scale(0.96f, 0.96f, rGoldCard.centerX(), rGoldCard.centerY());
+        ui.panel(c, rGoldCard, u * 0.02f, UiKit.GOLD, 0.95f);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(rGoldCard.left, rGoldCard.top, rGoldCard.right, rGoldCard.bottom,
+                new int[]{Color.argb(150, 120, 70, 0), Color.argb(40, 255, 200, 40), Color.argb(150, 120, 70, 0)}, null, Shader.TileMode.CLAMP));
+        c.drawRect(rGoldCard.left + 3, rGoldCard.top + 3, rGoldCard.right - 3, rGoldCard.bottom - 3, p);
+        p.setShader(null);
+        float sh = (t * 0.6f) % 1.6f - 0.3f;      // shine sweep
+        p.setColor(Color.argb(60, 255, 255, 230));
+        c.save(); c.clipRect(rGoldCard);
+        c.rotate(20f, rGoldCard.centerX(), rGoldCard.centerY());
+        c.drawRect(rGoldCard.left + rGoldCard.width() * sh, rGoldCard.top - u * 0.1f, rGoldCard.left + rGoldCard.width() * sh + u * 0.03f, rGoldCard.bottom + u * 0.1f, p);
+        c.restore();
+        drawChuteIcon(c, rGoldCard.left + rGoldCard.height() * 0.42f, rGoldCard.centerY(), rGoldCard.height() * 0.36f, 1 + ((int) (t * 0.7f) % 4));
+        ui.text(c, "GOLD ROYALE", rGoldCard.left + rGoldCard.height() * 0.82f, rGoldCard.top + rGoldCard.height() * 0.42f, u * 0.032f, UiKit.GOLD, Paint.Align.LEFT, false);
+        ui.text(c, "\u25CF " + gs.gold + " GOLD", rGoldCard.left + rGoldCard.height() * 0.82f, rGoldCard.top + rGoldCard.height() * 0.72f, u * 0.022f, Color.WHITE, Paint.Align.LEFT, false);
+        c.restore();
+    }
+
+    /** 2D parachute badge in the skin's colours (lobby / lucky draw). */
+    private void drawChuteIcon(Canvas c, float cx, float cy, float s, int skin) {
+        int cells = 7;
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < cells; i++) {
+            float[] col = IslandRenderer.chuteColor(skin, i * 13 / cells, 13, false);
+            p.setColor(Color.rgb((int) (Math.min(1f, col[0]) * 255), (int) (Math.min(1f, col[1]) * 255), (int) (Math.min(1f, col[2]) * 255)));
+            float a0 = (float) Math.toRadians(-150 + i * 120f / cells), a1 = (float) Math.toRadians(-150 + (i + 1) * 120f / cells);
+            path.reset();
+            path.moveTo(cx + (float) Math.cos(a0) * s, cy - s * 0.15f + (float) Math.sin(a0) * s * 0.75f);
+            path.lineTo(cx + (float) Math.cos(a1) * s, cy - s * 0.15f + (float) Math.sin(a1) * s * 0.75f);
+            path.lineTo(cx + (float) Math.cos(a1) * s * 0.62f, cy - s * 0.15f + (float) Math.sin(a1) * s * 0.30f);
+            path.lineTo(cx + (float) Math.cos(a0) * s * 0.62f, cy - s * 0.15f + (float) Math.sin(a0) * s * 0.30f);
+            path.close();
+            c.drawPath(path, p);
+        }
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(1f, s * 0.025f)); p.setColor(Color.argb(200, 230, 230, 230));
+        for (int i = 0; i <= 4; i++) {
+            float a = (float) Math.toRadians(-150 + i * 30f);
+            c.drawLine(cx + (float) Math.cos(a) * s * 0.85f, cy - s * 0.15f + (float) Math.sin(a) * s * 0.62f, cx, cy + s * 0.7f, p);
+        }
+        p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(40, 40, 46));
+        c.drawCircle(cx, cy + s * 0.72f, s * 0.11f, p);
+    }
+
+    private void drawGoldRoyale(Canvas c, int w, int h) {
+        float u = Math.min(w, h);
+        c.drawColor(Color.argb(205, 4, 5, 10));
+        float now = (System.nanoTime() - royaleStartNs) / 1e9f;
+        boolean spinning = royaleTarget >= 0 && now < ROYALE_SPIN_S;
+        ui.text(c, "GOLD ROYALE", w * 0.5f, h * 0.11f, u * 0.06f, UiKit.GOLD, Paint.Align.CENTER, false);
+        ui.text(c, "LUCKY DRAW \u2022 PREMIUM PARACHUTES & GOLD", w * 0.5f, h * 0.16f, u * 0.022f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+        ui.text(c, "\u25CF " + gs.gold + " GOLD", w * 0.97f, h * 0.1f, u * 0.032f, Color.rgb(255, 214, 80), Paint.Align.RIGHT, false);
+        // prize ring
+        float rcx = w * 0.36f, rcy = h * 0.52f, R = h * 0.25f;
+        int n = GameState.ROYALE_PRIZES.length;
+        int hl;
+        if (spinning) {
+            // ease-out over several laps, landing on the target
+            float k = now / ROYALE_SPIN_S;
+            float eased = 1f - (float) Math.pow(1f - k, 3);
+            float total = 4 * n + royaleTarget;
+            hl = ((int) (eased * total)) % n;
+        } else hl = royaleTarget;
+        for (int i = 0; i < n; i++) {
+            float a = (float) (-Math.PI / 2 + i * 2 * Math.PI / n);
+            float x = rcx + (float) Math.cos(a) * R, y = rcy + (float) Math.sin(a) * R;
+            float sz = u * 0.085f * (i == hl ? 1.18f : 1f);
+            rf2.set(x - sz, y - sz, x + sz, y + sz);
+            int[] pz = GameState.ROYALE_PRIZES[i];
+            boolean owned = pz[0] == 0 && (gs.ownedSkins & (1 << pz[1])) != 0;
+            ui.panel(c, rf2, u * 0.012f, i == hl ? UiKit.GOLD : (pz[0] == 0 ? UiKit.CYAN : 0), i == hl ? 1f : 0.85f);
+            if (pz[0] == 0) {
+                drawChuteIcon(c, x, y - sz * 0.12f, sz * 0.55f, pz[1]);
+                ui.text(c, IslandRenderer.CHUTE_NAMES[pz[1]], x, y + sz * 0.78f, u * 0.0135f, owned ? UiKit.TEXT_DIM : Color.WHITE, Paint.Align.CENTER, false);
+            } else {
+                p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(255, 196, 40));
+                c.drawCircle(x, y - sz * 0.15f, sz * 0.38f, p);
+                p.setColor(Color.rgb(200, 130, 10));
+                c.drawCircle(x, y - sz * 0.15f, sz * 0.24f, p);
+                ui.text(c, "+" + pz[1], x, y + sz * 0.72f, u * 0.024f, Color.WHITE, Paint.Align.CENTER, false);
+            }
+        }
+        // centre: result or spin prompt
+        if (royaleTarget >= 0 && !spinning) {
+            if (royaleShownResult <= 0f) { royaleShownResult = 1f; if (gs.sound != null) gs.sound.playBell(1.2f); }
+            ui.text(c, gs.royaleResult, rcx, rcy, u * 0.021f, UiKit.GOLD, Paint.Align.CENTER, false);
+        } else if (!spinning) ui.text(c, "TAP SPIN", rcx, rcy, u * 0.03f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+        else if (((int) (now * 14f)) != ((int) ((now - 0.016f) * 14f)) && gs.sound != null && now < ROYALE_SPIN_S * 0.8f) gs.sound.uiSwitch();
+        // spin button
+        rRoyaleSpin.set(rcx - w * 0.11f, h * 0.88f, rcx + w * 0.11f, h * 0.97f);
+        ui.goldButton(c, rRoyaleSpin, spinning ? "SPINNING..." : "SPIN", GameState.ROYALE_COST + " GOLD", gs.clock, pressed(rRoyaleSpin));
+        // parachute wardrobe
+        RectF pan = new RectF(w * 0.64f, h * 0.2f, w * 0.97f, h * 0.86f);
+        ui.panel(c, pan, u * 0.02f, UiKit.GOLD, 0.92f);
+        ui.text(c, "MY PARACHUTES", pan.left + u * 0.03f, pan.top + u * 0.05f, u * 0.026f, UiKit.GOLD, Paint.Align.LEFT, false);
+        float rh = (pan.height() - u * 0.08f) / IslandRenderer.CHUTE_SKINS;
+        for (int i = 0; i < IslandRenderer.CHUTE_SKINS; i++) {
+            RectF r = rSkinBtn[i];
+            r.set(pan.left + u * 0.02f, pan.top + u * 0.07f + i * rh, pan.right - u * 0.02f, pan.top + u * 0.07f + (i + 1) * rh - u * 0.01f);
+            boolean own = (gs.ownedSkins & (1 << i)) != 0, eq = gs.chuteSkin == i;
+            ui.panel(c, r, u * 0.01f, eq ? UiKit.GOLD : 0, own ? (pressed(r) ? 1f : 0.85f) : 0.45f);
+            drawChuteIcon(c, r.left + r.height() * 0.6f, r.centerY(), r.height() * 0.38f, i);
+            ui.text(c, IslandRenderer.CHUTE_NAMES[i], r.left + r.height() * 1.25f, r.centerY() - u * 0.002f, u * 0.022f, own ? Color.WHITE : UiKit.TEXT_DIM, Paint.Align.LEFT, false);
+            ui.text(c, eq ? "EQUIPPED" : (own ? "TAP TO EQUIP" : "LOCKED"), r.left + r.height() * 1.25f, r.centerY() + u * 0.024f, u * 0.016f,
+                    eq ? UiKit.GOLD : (own ? UiKit.CYAN : UiKit.TEXT_DIM), Paint.Align.LEFT, false);
+        }
+        rRoyaleBack.set(w * 0.02f, h * 0.04f, w * 0.13f, h * 0.13f);
+        ui.darkButton(c, rRoyaleBack, "BACK", UiKit.TEXT, pressed(rRoyaleBack), false);
     }
 
     private Bitmap modeArt(int m) {
@@ -878,6 +1061,7 @@ public class HudView extends View {
         if (!air) drawBottomHealthAndArmor(c, w, h, u);
         if (air) drawAirHud(c, w, h, u);
         drawTouchControls(c, w, h, u);
+        drawV7Hud(c, w, h, u);
 
         if (gs.killFeedTimer > 0f && gs.killFeedText.length() > 0) {
             float a = Math.min(1f, gs.killFeedTimer * 1.6f);
@@ -1066,11 +1250,44 @@ public class HudView extends View {
             p.setColor(Color.argb(200, 255, 255, 255));
             c.drawLine(ox + br.planeAx * scale, oy + br.planeAz * scale, ox + br.planeBx * scale, oy + br.planeBz * scale, p);
         }
+        drawV7Markers(c, ox, oy, scale, u, 1f);
         c.restore();
         // player arrow (always centred on big map)
         float px = ox + gs.posX * scale, pz = oy + gs.posZ * scale;
         drawPlayerArrow(c, px, pz, u * 0.016f, gs.yaw);
         ui.text(c, "MAP", rf.right - u * 0.008f, rf.bottom - u * 0.008f, u * 0.016f, Color.argb(170, 255, 255, 255), Paint.Align.RIGHT, false);
+    }
+
+    private void drawV7Markers(Canvas c, float ox, float oy, float sc, float u, float k) {
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < gs.kiosks.size(); i++) {
+            GameState.Kiosk ki = gs.kiosks.get(i);
+            float x = ox + ki.x * sc, y = oy + ki.z * sc;
+            p.setColor(Color.rgb(255, 196, 40));
+            c.drawCircle(x, y, u * 0.0075f * k, p);
+            p.setColor(Color.rgb(90, 50, 0));
+            c.drawCircle(x, y, u * 0.0035f * k, p);
+        }
+        if (gs.rakshas != null && gs.rakshas.awakened) {
+            float pulse = 1f + 0.3f * (float) Math.sin(gs.clock * 6f);
+            for (int i = 0; i < gs.rakshas.mons.size(); i++) {
+                Rakshas.Mon m = gs.rakshas.mons.get(i);
+                if (!m.alive) continue;
+                float x = ox + m.x * sc, y = oy + m.z * sc;
+                p.setColor(Color.argb(110, 255, 0, 0));
+                c.drawCircle(x, y, u * 0.016f * k * pulse, p);
+                p.setColor(Color.rgb(255, 40, 30));
+                c.drawCircle(x, y, u * 0.008f * k, p);
+                p.setColor(Color.rgb(250, 240, 220));
+                c.drawCircle(x - u * 0.0028f * k, y - u * 0.001f * k, u * 0.0016f * k, p);
+                c.drawCircle(x + u * 0.0028f * k, y - u * 0.001f * k, u * 0.0016f * k, p);
+            }
+        }
+        for (int i = 0; i < gs.smokes.size(); i++) {
+            GameState.SmokeCloud s2 = gs.smokes.get(i);
+            p.setColor(Color.argb(110, 230, 230, 230));
+            c.drawCircle(ox + s2.x * sc, oy + s2.z * sc, Math.max(u * 0.005f, s2.radius * sc), p);
+        }
     }
 
     private void drawPlayerArrow(Canvas c, float x, float y, float s, float yaw) {
@@ -1239,7 +1456,7 @@ public class HudView extends View {
         ui.text(c, helm, bx + bw, by - u * 0.012f, u * 0.019f, gs.helmetLevel > 0 ? UiKit.CYAN : UiKit.TEXT_DIM, Paint.Align.RIGHT, false);
         if (gs.drivingVehicle != null) {
             int kmh = Math.round(Math.abs(gs.drivingVehicle.speed) * 3.6f);
-            ui.text(c, kmh + " KM/H  \u2022  CAR " + Math.round(gs.drivingVehicle.hp), w * 0.5f, by - u * 0.05f, u * 0.026f, Color.WHITE, Paint.Align.CENTER, false);
+            ui.text(c, kmh + " KM/H", w * 0.5f, by - u * 0.03f, u * 0.026f, Color.WHITE, Paint.Align.CENTER, false);
         }
         if (gs.proning) ui.text(c, "PRONE", w * 0.5f, by - u * 0.05f, u * 0.02f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
     }
@@ -1340,6 +1557,14 @@ public class HudView extends View {
                 caption(c, "SHIELD", cx, cy, r, u); badge(c, String.valueOf(gs.glooCount), cx, cy, r); break;
             case HudLayout.HEAL: bmpBtn(c, icMedkit, cx, cy, r, active); badge(c, String.valueOf(gs.medkitCount), cx, cy, r); break;
             case HudLayout.RELOAD: roundBg(c, cx, cy, r, active); ui.iconReload(c, cx, cy, r * 1.1f, iconCol); break;
+            case HudLayout.GRENADE: {
+                roundBg(c, cx, cy, r, active);
+                boolean smoke = gs.grenadeMode == 1;
+                drawGrenadeIcon(c, cx, cy, r * 0.62f, smoke);
+                badge(c, String.valueOf(smoke ? gs.smokeCount : gs.fragCount), cx, cy, r);
+                caption(c, smoke ? "SMOKE" : "FRAG", cx, cy, r, u);
+                break;
+            }
         }
     }
 
@@ -1407,6 +1632,17 @@ public class HudView extends View {
         if (gs.br != null && gs.br.nearestClosedDrop(gs.posX, gs.posZ, 2.6f) != null) {
             rCrateBtn.set(w * 0.41f, ctxY, w * 0.59f, ctxY + h * 0.1f);
             ui.goldButton(c, rCrateBtn, "OPEN CRATE", null, gs.clock, pressed(rCrateBtn));
+            ctxY -= h * 0.12f;
+        }
+        rStashBtn.setEmpty(); rShopBtn.setEmpty(); rNadeSwap.setEmpty();
+        if (gs.drivingVehicle == null && gs.nearStash != null && !gs.nearStash.opened) {
+            rStashBtn.set(w * 0.40f, ctxY, w * 0.60f, ctxY + h * 0.1f);
+            ui.goldButton(c, rStashBtn, "OPEN HIDDEN STASH", gs.nearStash.tier >= 2 ? "LEGENDARY" : (gs.nearStash.tier == 1 ? "RARE" : "COMMON"), gs.clock, pressed(rStashBtn));
+            ctxY -= h * 0.12f;
+        }
+        if (gs.drivingVehicle == null && gs.nearKiosk != null) {
+            rShopBtn.set(w * 0.40f, ctxY, w * 0.60f, ctxY + h * 0.1f);
+            ui.goldButton(c, rShopBtn, "GX SHOP", gs.coins + " COINS", gs.clock, pressed(rShopBtn));
         }
         if (gs.drivingVehicle != null) {
             // driving: fire = boost, keep only RIGHT FIRE
@@ -1428,10 +1664,149 @@ public class HudView extends View {
                 case HudLayout.RUN: active = gs.sprintLocked; break;
                 case HudLayout.HEAL: active = gs.healCd > 0f; break;
                 case HudLayout.RELOAD: active = gs.reloading; break;
+                case HudLayout.GRENADE: active = false; break;
             }
             drawControl(c, i, cx, cy, r, active, u);
             rCtl[i].set(cx - r, cy - r, cx + r, cy + r);
         }
+        // v7 grenade swap pill (frag <-> smoke)
+        if (!rCtl[HudLayout.GRENADE].isEmpty()) {
+            RectF g = rCtl[HudLayout.GRENADE];
+            float sr = g.width() * 0.26f, sx = g.left - sr * 0.4f, sy = g.top - sr * 0.1f;
+            rNadeSwap.set(sx - sr * 1.3f, sy - sr * 1.3f, sx + sr * 1.3f, sy + sr * 1.3f);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.argb(200, 14, 20, 30));
+            c.drawCircle(sx, sy, sr, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.003f); p.setColor(UiKit.GOLD);
+            c.drawCircle(sx, sy, sr, p);
+            ui.text(c, "\u21C4", sx, sy + sr * 0.38f, sr * 1.1f, UiKit.GOLD, Paint.Align.CENTER, false);
+        }
+    }
+
+    private void drawGrenadeIcon(Canvas c, float cx, float cy, float s, boolean smoke) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(smoke ? Color.rgb(200, 205, 212) : Color.rgb(96, 120, 60));
+        rf2.set(cx - s * 0.62f, cy - s * 0.55f, cx + s * 0.62f, cy + s * 0.85f);
+        c.drawOval(rf2, p);
+        p.setColor(Color.rgb(150, 150, 150));
+        c.drawRect(cx - s * 0.26f, cy - s * 0.85f, cx + s * 0.26f, cy - s * 0.5f, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(s * 0.14f); p.setColor(Color.rgb(220, 190, 80));
+        c.drawLine(cx + s * 0.2f, cy - s * 0.8f, cx + s * 0.7f, cy - s * 0.25f, p);
+        c.drawCircle(cx - s * 0.45f, cy - s * 0.85f, s * 0.18f, p);
+        if (!smoke) {
+            p.setColor(Color.argb(140, 30, 40, 20)); p.setStrokeWidth(s * 0.06f);
+            for (int k = -1; k <= 1; k++) c.drawLine(cx - s * 0.55f, cy + k * s * 0.3f + s * 0.15f, cx + s * 0.55f, cy + k * s * 0.3f + s * 0.15f, p);
+        } else {
+            p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(60, 70, 90));
+            c.drawRect(cx - s * 0.6f, cy + s * 0.05f, cx + s * 0.6f, cy + s * 0.3f, p);
+        }
+    }
+
+    // ================================================================ v7 HUD: coins, rakshas, smoke, shop
+    private void drawV7Hud(Canvas c, int w, int h, float u) {
+        // inside smoke: whiteout
+        for (int i = 0; i < gs.smokes.size(); i++) {
+            GameState.SmokeCloud sc = gs.smokes.get(i);
+            float d = (float) Math.hypot(sc.x - gs.posX, sc.z - gs.posZ);
+            float R = sc.radius * Math.min(1f, (sc.maxLife - sc.life) / 2.5f);
+            if (d < R && Math.abs(gs.posY - sc.y) < 6f) {
+                float k = Math.min(1f, (R - d) / 2.5f) * Math.min(1f, sc.life / 3f);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(Color.argb((int) (215 * k), 222, 224, 228));
+                c.drawRect(0, 0, w, h, p);
+                break;
+            }
+        }
+        // coin counter (under minimap)
+        float cx = rMinimap.left, cy = rMinimap.bottom + u * 0.105f;
+        float pop = 1f + Math.min(1f, gs.coinFlash) * 0.25f;
+        rf.set(cx, cy - u * 0.032f, cx + u * 0.19f, cy + u * 0.012f);
+        ui.panel(c, rf, u * 0.01f, UiKit.GOLD, 0.85f);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.rgb(255, 196, 40));
+        float cr = u * 0.014f * pop;
+        c.drawCircle(cx + u * 0.022f, cy - u * 0.01f, cr, p);
+        p.setColor(Color.rgb(200, 130, 10));
+        c.drawCircle(cx + u * 0.022f, cy - u * 0.01f, cr * 0.6f, p);
+        ui.text(c, String.valueOf(gs.coins), cx + u * 0.045f, cy - u * 0.0f, u * 0.026f * pop, gs.coinFlash > 0f ? Color.rgb(255, 236, 120) : Color.WHITE, Paint.Align.LEFT, false);
+        ui.text(c, "COINS", rf.right - u * 0.008f, cy - u * 0.002f, u * 0.014f, UiKit.TEXT_DIM, Paint.Align.RIGHT, false);
+
+        // vehicle info
+        if (gs.drivingVehicle != null) {
+            GameState.Vehicle v = gs.drivingVehicle;
+            int t = VehicleTypes.clampType(v.type);
+            ui.text(c, VehicleTypes.NAME[t], w * 0.5f, h * 0.935f - u * 0.1f, u * 0.024f, UiKit.GOLD, Paint.Align.CENTER, false);
+            float hpf = Math.max(0f, v.hp / v.maxHp);
+            rf.set(w * 0.43f, h * 0.935f - u * 0.088f, w * 0.57f, h * 0.935f - u * 0.078f);
+            ui.bar(c, rf, hpf, hpf > 0.3f ? Color.rgb(80, 220, 120) : UiKit.RED, Color.argb(150, 30, 30, 30));
+            if (VehicleTypes.hasCannon(t)) {
+                String st = v.cannonCd > 0f ? "CANNON " + String.format(java.util.Locale.US, "%.1f", v.cannonCd) + "s" : "CANNON READY \u2022 FIRE";
+                ui.text(c, st, w * 0.5f, h * 0.935f - u * 0.125f, u * 0.022f, v.cannonCd > 0f ? UiKit.TEXT_DIM : UiKit.RED, Paint.Align.CENTER, false);
+            }
+        }
+
+        // Rakshas: awaken banner + boss bar
+        Rakshas rk = gs.rakshas;
+        if (rk != null) {
+            if (rk.warnT > 0f) {
+                float a = Math.min(1f, rk.warnT);
+                float pulse = 0.75f + 0.25f * (float) Math.sin(gs.clock * 12f);
+                rf.set(0, h * 0.30f, w, h * 0.42f);
+                p.setStyle(Paint.Style.FILL);
+                p.setShader(new LinearGradient(0, 0, w, 0, new int[]{Color.argb(0, 0, 0, 0), Color.argb((int) (200 * a), 90, 0, 0), Color.argb(0, 0, 0, 0)}, null, Shader.TileMode.CLAMP));
+                c.drawRect(rf, p);
+                p.setShader(null);
+                ui.text(c, "\u26A0 RAKSHAS HAVE AWAKENED \u26A0", w * 0.5f, h * 0.37f, u * 0.05f * pulse + u * 0.01f, Color.argb((int) (255 * a), 255, 70, 50), Paint.Align.CENTER, false);
+                ui.text(c, "TWO DEMONS ROAM ERANGEL \u2022 KILL ONE FOR +250 GOLD", w * 0.5f, h * 0.405f, u * 0.022f, Color.argb((int) (230 * a), 255, 220, 200), Paint.Align.CENTER, false);
+            }
+            Rakshas.Mon best = null; float bd = 1e9f;
+            for (int i = 0; i < rk.mons.size(); i++) {
+                Rakshas.Mon m = rk.mons.get(i);
+                if (!m.alive) continue;
+                float d = (float) Math.hypot(m.x - gs.posX, m.z - gs.posZ);
+                if (d < bd) { bd = d; best = m; }
+            }
+            if (best != null && bd < 90f) {
+                float bw = w * 0.36f;
+                rf.set(w * 0.5f - bw * 0.5f, h * 0.115f, w * 0.5f + bw * 0.5f, h * 0.135f);
+                ui.panel(c, new RectF(rf.left - u * 0.006f, rf.top - u * 0.03f, rf.right + u * 0.006f, rf.bottom + u * 0.006f), u * 0.008f, UiKit.RED, 0.85f);
+                ui.bar(c, rf, Math.max(0f, best.hp / best.maxHp), Color.rgb(220, 30, 30), Color.argb(170, 40, 10, 10));
+                ui.text(c, Rakshas.NAMES[best.id % Rakshas.NAMES.length] + "  \u2022  " + Math.round(bd) + "m", w * 0.5f, rf.top - u * 0.008f, u * 0.02f, Color.rgb(255, 200, 190), Paint.Align.CENTER, false);
+            }
+        }
+        if (gs.shopMsgT > 0f && !gs.shopOpen && gs.shopMsg.length() > 0)
+            ui.text(c, gs.shopMsg, w * 0.5f, h * 0.53f, u * 0.026f, UiKit.GOLD, Paint.Align.CENTER, false);
+        if (gs.shopOpen) drawShop(c, w, h, u);
+    }
+
+    private void drawShop(Canvas c, int w, int h, float u) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.argb(170, 0, 0, 0));
+        c.drawRect(0, 0, w, h, p);
+        RectF pan = new RectF(w * 0.12f, h * 0.08f, w * 0.88f, h * 0.94f);
+        ui.panel(c, pan, u * 0.02f, UiKit.GOLD, 0.97f);
+        ui.text(c, "GX SHOP TERMINAL", pan.left + u * 0.04f, pan.top + u * 0.065f, u * 0.042f, UiKit.GOLD, Paint.Align.LEFT, false);
+        ui.text(c, "\u25CF " + gs.coins + " COINS", pan.right - u * 0.11f, pan.top + u * 0.062f, u * 0.034f, Color.rgb(255, 214, 80), Paint.Align.RIGHT, false);
+        rShopClose.set(pan.right - u * 0.095f, pan.top + u * 0.015f, pan.right - u * 0.02f, pan.top + u * 0.09f);
+        ui.darkButton(c, rShopClose, "X", UiKit.RED, pressed(rShopClose), false);
+        int cols = 4, n = rShopItem.length, rows = (n + cols - 1) / cols;
+        float gx0 = pan.left + u * 0.03f, gy0 = pan.top + u * 0.11f;
+        float gw = (pan.width() - u * 0.06f), gh = pan.bottom - u * (gs.shopMsgT > 0f ? 0.07f : 0.03f) - gy0;
+        float cw = gw / cols, ch = gh / rows, pad = u * 0.008f;
+        for (int i = 0; i < n; i++) {
+            int col = i % cols, row = i / cols;
+            RectF r = rShopItem[i];
+            r.set(gx0 + col * cw + pad, gy0 + row * ch + pad, gx0 + (col + 1) * cw - pad, gy0 + (row + 1) * ch - pad);
+            int price = GameState.SHOP_PRICE[i];
+            boolean afford = gs.coins >= price;
+            int kind = GameState.SHOP_KIND[i];
+            int accent = kind == 0 || kind == 1 ? UiKit.CYAN : (kind == 8 ? Color.rgb(255, 140, 40) : (kind == 9 ? UiKit.RED : Color.rgb(120, 230, 140)));
+            ui.panel(c, r, u * 0.01f, afford ? accent : Color.rgb(80, 80, 80), pressed(r) ? 1f : 0.88f);
+            ui.text(c, GameState.SHOP_NAMES[i], r.centerX(), r.top + r.height() * 0.45f, u * 0.0215f, afford ? Color.WHITE : UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+            ui.text(c, "\u25CF " + price, r.centerX(), r.top + r.height() * 0.82f, u * 0.026f, afford ? Color.rgb(255, 214, 80) : Color.rgb(140, 110, 60), Paint.Align.CENTER, false);
+        }
+        if (gs.shopMsgT > 0f && gs.shopMsg.length() > 0)
+            ui.text(c, gs.shopMsg, w * 0.5f, pan.bottom - u * 0.025f, u * 0.026f, UiKit.GOLD, Paint.Align.CENTER, false);
     }
 
     // ---- full map overlay
@@ -1480,6 +1855,12 @@ public class HudView extends View {
             GameState.Enemy e = gs.enemies.get(i);
             if (e.alive && e.friendly) { p.setStyle(Paint.Style.FILL); p.setColor(UiKit.CYAN); c.drawCircle(ox + e.x * sc, oy + e.z * sc, u * 0.008f, p); }
         }
+        drawV7Markers(c, ox, oy, sc, u, 1.3f);
+        if (gs.map.landmarkNames != null)
+            for (int i = 0; i < gs.map.landmarkNames.size() && i < gs.map.landmarks.size(); i++) {
+                float[] lm = gs.map.landmarks.get(i);
+                ui.text(c, gs.map.landmarkNames.get(i), ox + lm[0] * sc, oy + lm[1] * sc - u * 0.02f, u * 0.018f, Color.rgb(255, 120, 90), Paint.Align.CENTER, false);
+            }
         drawPlayerArrow(c, ox + gs.posX * sc, oy + gs.posZ * sc, u * 0.02f, gs.yaw);
         ui.text(c, "TAP ANYWHERE TO CLOSE", w * 0.5f, h * 0.99f, u * 0.02f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
         if (gs.map.big != null) {
@@ -1566,7 +1947,12 @@ public class HudView extends View {
             ui.text(c, val[i], rf.centerX(), rf.top + rf.height() * 0.55f, u * 0.045f, Color.argb((int) (255 * k), 255, 255, 255), Paint.Align.CENTER, false);
             ui.text(c, lab[i], rf.centerX(), rf.top + rf.height() * 0.85f, u * 0.018f, Color.argb((int) (220 * k), 160, 175, 195), Paint.Align.CENTER, false);
         }
-        if (gs.score >= gs.highScore && gs.score > 0) ui.text(c, "NEW BEST SCORE!", w * 0.5f, h * 0.7f, u * 0.026f, UiKit.GOLD, Paint.Align.CENTER, false);
+        if (gs.lastGoldAward > 0) {
+            float k = Math.max(0f, Math.min(1f, endT() * 2f - 1.6f));
+            ui.text(c, "+" + gs.lastGoldAward + " GOLD  \u2022  " + gs.coinsEarnedTotal + " COINS EARNED  \u2022  GOLD ROYALE IN LOBBY", w * 0.5f, h * 0.69f, u * 0.026f,
+                    Color.argb((int) (255 * k), 255, 205, 60), Paint.Align.CENTER, false);
+        }
+        if (gs.score >= gs.highScore && gs.score > 0) ui.text(c, "NEW BEST SCORE!", w * 0.5f, h * 0.73f, u * 0.024f, UiKit.GOLD, Paint.Align.CENTER, false);
         rRestart.set(w * 0.27f, h * 0.76f, w * 0.49f, h * 0.9f);
         rQuitLobby.set(w * 0.51f, h * 0.76f, w * 0.73f, h * 0.9f);
         if (gs.lanMatch) {
@@ -1647,7 +2033,7 @@ public class HudView extends View {
             downRect = null;
             for (RectF r : candidates) if (r != null && !r.isEmpty() && r.contains(x, y)) { downRect = r; break; }
             // drags
-            if (sc == GameState.SCREEN_LOBBY && !modePicker && downRect == null && x > w * 0.3f && x < w * 0.68f) {
+            if (sc == GameState.SCREEN_LOBBY && !modePicker && !royaleOpen && downRect == null && x > w * 0.3f && x < w * 0.68f) {
                 lobbyDragPtr = ev.getPointerId(ev.getActionIndex());
                 lobbyDragX = x;
             }
@@ -1717,7 +2103,8 @@ public class HudView extends View {
         switch (gs.screen) {
             case GameState.SCREEN_LOBBY:
                 if (modePicker) return new RectF[]{rBack, rModeOpts[0], rModeOpts[1], rModeOpts[2], rModeOpts[3]};
-                return new RectF[]{rStart, rModeCard, rSettings, rSound, rHowTo, rLanTile, rTrainTile, rHudTile, rSetTile,
+                if (royaleOpen) return new RectF[]{rRoyaleBack, rRoyaleSpin, rSkinBtn[0], rSkinBtn[1], rSkinBtn[2], rSkinBtn[3], rSkinBtn[4]};
+                return new RectF[]{rStart, rModeCard, rGoldCard, rSettings, rSound, rHowTo, rLanTile, rTrainTile, rHudTile, rSetTile,
                         rWeaponChips[0], rWeaponChips[1], rWeaponChips[2], rWeaponChips[3], rWeaponChips[4], rPlayerCard};
             case GameState.SCREEN_HOWTO: return new RectF[]{rBack};
             case GameState.SCREEN_SETTINGS:
@@ -1740,6 +2127,19 @@ public class HudView extends View {
                 for (int i = 0; i < 4; i++) if (b == rModeOpts[i]) { gs.selectMode(i); modePicker = false; confirm(); return; }
                 return;
             }
+            if (royaleOpen) {
+                boolean spinning = royaleTarget >= 0 && (System.nanoTime() - royaleStartNs) / 1e9f < ROYALE_SPIN_S;
+                if (b == rRoyaleBack) { if (!spinning) { royaleOpen = false; back(); } return; }
+                if (b == rRoyaleSpin && !spinning) {
+                    int slot = gs.goldRoyaleSpin();
+                    if (slot < 0) { gs.royaleResult = "NOT ENOUGH GOLD \u2022 WIN MATCHES & KILL RAKSHAS"; royaleTarget = -1; if (gs.sound != null) gs.sound.uiBack(); }
+                    else { royaleTarget = slot; royaleStartNs = System.nanoTime(); royaleShownResult = 0f; confirm(); }
+                    return;
+                }
+                for (int i = 0; i < rSkinBtn.length; i++) if (b == rSkinBtn[i] && !spinning) { gs.equipChute(i); click(); return; }
+                return;
+            }
+            if (b == rGoldCard) { royaleOpen = true; royaleTarget = -1; if (gs.sound != null) gs.sound.uiOpen(); return; }
             if (b == rStart) { confirm(); resetPointers(); gs.requestStart(); return; }
             if (b == rModeCard) { modePicker = true; if (gs.sound != null) gs.sound.uiOpen(); return; }
             if (b == rSettings || b == rSetTile) { openSettings(0, GameState.SCREEN_LOBBY); return; }
@@ -1813,6 +2213,14 @@ public class HudView extends View {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
                 if (mapOpen) { mapOpen = false; click(); return; }
+                if (gs.shopOpen) {
+                    if (rShopClose.contains(x, y)) { gs.setShopOpen(false); click(); return; }
+                    for (int i = 0; i < rShopItem.length; i++) if (rShopItem[i].contains(x, y)) { gs.buyItem(i); return; }
+                    return;   // modal swallows touches
+                }
+                if (!rStashBtn.isEmpty() && rStashBtn.contains(x, y)) { gs.openStash(); return; }
+                if (!rShopBtn.isEmpty() && rShopBtn.contains(x, y)) { resetPointers(); gs.setShopOpen(true); click(); return; }
+                if (!rNadeSwap.isEmpty() && rNadeSwap.contains(x, y) && gs.drivingVehicle == null && gs.airPhase == GameState.AIR_NONE) { gs.cycleGrenade(); return; }
                 if (rPause.contains(x, y)) { resetPointers(); gs.screen = GameState.SCREEN_PAUSED; click(); return; }
                 if (rMinimap.contains(x, y)) { mapOpen = true; if (gs.sound != null) gs.sound.uiOpen(); return; }
                 if (rCamMode.contains(x, y)) { gs.toggleCameraMode(); return; }
@@ -1832,6 +2240,7 @@ public class HudView extends View {
                         if (hit(HudLayout.SHIELD, x, y)) { gs.deployGlooWall(); return; }
                         if (hit(HudLayout.HEAL, x, y)) { gs.useMedkit(); return; }
                         if (hit(HudLayout.RELOAD, x, y)) { gs.reload(); return; }
+                        if (hit(HudLayout.GRENADE, x, y)) { gs.throwGrenade(); return; }
                         if (hit(HudLayout.FIRE_L, x, y) && leftFirePtr == -1) { leftFirePtr = pid; gs.fireHeld = true; return; }
                     }
                     if (hit(HudLayout.FIRE_R, x, y) && rightFirePtr == -1) {

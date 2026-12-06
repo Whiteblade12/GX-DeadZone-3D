@@ -135,6 +135,11 @@ public final class BattleRoyale {
         if (netClient) gs.enemies.clear();
         gs.brAlive = TOTAL_PLAYERS;
         placePlayerInPlane();
+        if (GameState.qaX >= 0f && !gs.lanMatch) {
+            gs.airPhase = GameState.AIR_NONE;
+            gs.posX = GameState.qaX; gs.posZ = GameState.qaZ; gs.posY = gs.groundY(gs.posX, gs.posZ);
+            gs.onGround = true; gs.pitch = -0.1f; gs.yaw = gs.bodyYaw = GameState.qaYaw;
+        }
     }
 
     private GameState.Enemy makeBot(int i) {
@@ -267,7 +272,7 @@ public final class BattleRoyale {
             float jx = gs.moveJoyX, jy = gs.moveJoyY;
             float fwd = Math.max(-1f, Math.min(1f, jy));
             float fx = (float) Math.sin(gs.yaw), fz = (float) Math.cos(gs.yaw);
-            float rx = (float) Math.cos(gs.yaw), rz = -(float) Math.sin(gs.yaw);
+            float rx = -(float) Math.cos(gs.yaw), rz = (float) Math.sin(gs.yaw);   // screen-right
             float hTarget, vTarget;
             if (!chute) {
                 // dive: steeper + faster vertical; glide: slower drop + more travel
@@ -512,6 +517,19 @@ public final class BattleRoyale {
         dropPlaneT = 0f;
         dropReleased = false;
         gs.showBanner("AIRDROP INCOMING!");
+        if (gs.sound != null) gs.sound.playZoneWarn();
+    }
+
+    /** v7: personal airdrop bought at a GX shop terminal. */
+    public void callAirdrop(float x, float z) {
+        dropTargetX = x; dropTargetZ = z;
+        float ang = rng.nextFloat() * 6.2832f, S = gs.map.worldSize;
+        float dx = (float) Math.sin(ang), dz = (float) Math.cos(ang);
+        dropAx = x - dx * S * 0.35f; dropAz = z - dz * S * 0.35f;
+        dropBx = x + dx * S * 0.35f; dropBz = z + dz * S * 0.35f;
+        dropPlaneT = 0f;
+        dropReleased = false;
+        gs.showBanner("YOUR AIRDROP IS INBOUND!");
         if (gs.sound != null) gs.sound.playZoneWarn();
     }
 

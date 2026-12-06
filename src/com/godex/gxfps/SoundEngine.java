@@ -30,6 +30,7 @@ public class SoundEngine {
     private int sfxReload, sfxHit, sfxHeadshot, sfxHurt, sfxHeal, sfxStepGrassOld, sfxStepHardOld;
     private final int[][] sfxFs = new int[3][5];
     private int sfxPlane, sfxWind, sfxChute, sfxShield, sfxUiClick, sfxUiConfirm, sfxUiBack, sfxUiSwitch, sfxUiOpen;
+    private int sfxRoar, sfxRoar2, sfxCoin, sfxPin, sfxBounce, sfxCreak, sfxBell, sfxSmoke;
     private int sfxScope, sfxCrate, sfxAirdropLand, sfxProne, sfxLand, sfxExplode, sfxKill, sfxLevelUp, sfxTick, sfxZoneWarn;
     private int planeStream, windStream;
 
@@ -83,6 +84,9 @@ public class SoundEngine {
             sfxLevelUp = load("sfx_levelup");
             sfxTick = load("sfx_tick");
             sfxZoneWarn = load("sfx_zone_warn");
+            sfxRoar = load("sfx_roar"); sfxRoar2 = load("sfx_roar2");
+            sfxCoin = load("sfx_coin"); sfxPin = load("sfx_pin"); sfxBounce = load("sfx_bounce");
+            sfxCreak = load("sfx_creak"); sfxBell = load("sfx_bell"); sfxSmoke = load("sfx_smoke");
             ready = true;
         } catch (Throwable ignored) {
         }
@@ -130,6 +134,18 @@ public class SoundEngine {
     public void playHurt() { play(sfxHurt, 0.85f, 0.85f, 0.96f + rng.nextFloat() * 0.08f); }
     public void playPickup() { play(sfxHeal, 0.72f, 0.72f, 1.02f); }
     public void playKill() { play(sfxKill != 0 ? sfxKill : sfxHeadshot, 0.85f, 0.85f, 1f); }
+    // ---- v7
+    public void playRoar(float dist) {
+        float v = Math.max(0.15f, 1f - dist / 320f);
+        play(rng.nextBoolean() ? sfxRoar : sfxRoar2, v, v, 0.82f + rng.nextFloat() * 0.18f);
+    }
+    public void playCoin() { play(sfxCoin, 0.8f, 0.8f, 1f + rng.nextFloat() * 0.1f); }
+    public void playPin() { play(sfxPin, 0.8f, 0.8f, 1.1f); }
+    public void playBounce(float dist) { float v = Math.max(0.05f, 0.6f - dist / 80f); play(sfxBounce, v, v, 0.9f + rng.nextFloat() * 0.2f); }
+    public void playCreak() { play(sfxCreak, 0.8f, 0.8f, 0.9f); }
+    public void playBell(float rate) { play(sfxBell, 0.8f, 0.8f, rate); }
+    public void playSmoke(float dist) { float v = Math.max(0.05f, 0.8f - dist / 90f); play(sfxSmoke, v, v, 1f); }
+
     public void playExplosion(float dist) {
         float v = Math.max(0.08f, 1f - dist / 220f);
         play(sfxExplode, v, v, 0.95f + rng.nextFloat() * 0.1f);

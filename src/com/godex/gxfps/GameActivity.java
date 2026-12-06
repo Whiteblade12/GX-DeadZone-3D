@@ -36,6 +36,13 @@ public class GameActivity extends Activity {
 
         sound = new SoundEngine(this);
         gameState = new GameState(this, sound);
+        android.content.Intent qi = getIntent();
+        if (qi != null && qi.hasExtra("qa_x")) {
+            GameState.qaX = qi.getFloatExtra("qa_x", -1f);
+            GameState.qaZ = qi.getFloatExtra("qa_z", -1f);
+            GameState.qaRak = qi.getBooleanExtra("qa_rak", false);
+            GameState.qaYaw = qi.getFloatExtra("qa_yaw", 0f);
+        }
         hudView = new HudView(this, gameState);
         glView = new GameView(this, gameState, hudView);
 

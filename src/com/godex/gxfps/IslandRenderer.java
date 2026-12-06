@@ -60,8 +60,11 @@ public final class IslandRenderer {
     public final int[] texNrm = new int[WorldBuilder.NUM_TEX];
 
     public static final float DETAIL_R = 420f;   // building detail stream radius
-    public static final float FULL_TREE_R = 150f;
-    public static final float VEG_FAR_R = 1100f;
+    public static final float FULL_TREE_R_MAX = 150f;
+    public static final float VEG_FAR_R_MAX = 1100f;
+    /** v7 perf: vegetation distances follow the graphics preset (Smooth / Balanced / Ultra). */
+    private float vegFar() { int q = gv.quality(); return gv.lowTier() ? 520f : (q <= 0 ? 420f : (q == 1 ? 680f : VEG_FAR_R_MAX)); }
+    private float fullTree() { int q = gv.quality(); return q <= 0 ? 70f : (q == 1 ? 105f : FULL_TREE_R_MAX); }
 
     public IslandRenderer(GameView gv) {
         this.gv = gv;
@@ -110,10 +113,11 @@ public final class IslandRenderer {
         mb.addBox(0f, 0f, 0f, 0.12f, 2.6f, 0.12f, 0.25f, 0.25f, 0.27f);
         mb.addBox(0f, 0f, 0f, 2.6f, 0.12f, 0.12f, 0.25f, 0.25f, 0.27f);
         propeller = GxAssets.fromMeshBuilder(mb.build());
-        chute = GxAssets.fromMeshBuilder(buildChute());
+        for (int k = 0; k < CHUTE_SKINS; k++) chuteSkins[k] = GxAssets.fromMeshBuilder(buildChute(k));
+        chute = chuteSkins[0];
         airCrate = GxAssets.fromMeshBuilder(buildAirCrate());
         mb = new MeshBuilder();
-        mb.addEllipsoid(0f, 0f, 0f, 1f, 1f, 1f, 7, 10, 1f, 1f, 1f);
+        mb.addEllipsoid(0f, 0f, 0f, 1f, 1f, 1f, 10, 16, 1f, 1f, 1f);
         smokePuff = GxAssets.fromMeshBuilder(mb.build());
         for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) shieldBlocks[r * 4 + c] = GxAssets.fromMeshBuilder(buildShieldBlock(c, r));
     }
@@ -313,10 +317,12 @@ public final class IslandRenderer {
         bindTex(5, texNrmRock);
         for (int i = 0; i < 4; i++) GLES30.glEnableVertexAttribArray(i);
         GLES30.glDisableVertexAttribArray(4);
+        float farCap = gv.fogCullDist();
         for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
             int c = cz * C + cx;
             if (chunkVbo[c] == 0 || chunkLod[c] < 0) continue;
             if (cMaxY[c] < -6f) continue; // deep sea chunk fully under the ocean
+            if (rectDist(camX, camZ, cx * cs, cz * cs, (cx + 1) * cs, (cz + 1) * cs) > farCap) continue;   // v7: hidden by fog
             if (!visible(vp, cx * cs, cMinY[c], cz * cs, (cx + 1) * cs, cMaxY[c], (cz + 1) * cs)) continue;
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, chunkVbo[c]);
             GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 44, 0);
@@ -357,7 +363,7 @@ public final class IslandRenderer {
                     if (ms[tx] == null) continue;
                     float spec = (tx == 3 || tx == 7 || tx == 10) ? 0.35f : (tx == 11 ? 0.25f : 0.12f);
                     if (!sp) {
-                        boolean nrm = texNrm[tx] != 0 && dist < 90f && !gv.lowTier();
+                        boolean nrm = texNrm[tx] != 0 && dist < 90f && !gv.lowTier() && gv.quality() >= 2;
                         GLES30.glUseProgram(gv.progStaticId());
                         GLES30.glUniform1f(u[GameView.U_NRMON], nrm ? 1f : 0f);
                         if (nrm) bindTex(4, texNrm[tx]);
@@ -365,7 +371,7 @@ public final class IslandRenderer {
                     gv.drawStaticPublic(ms[tx], gv.worldTex(tx), GameView.IDENTITY, 1f, 1f, 1f, 1f, 0f, spec, 0f, 0);
                 }
                 if (!sp) GLES30.glUniform1f(u[GameView.U_NRMON], 0f);
-            } else if (!sp && proxy[c] != null) {
+            } else if (!sp && proxy[c] != null && dist < Math.min(1500f, gv.fogCullDist() * 0.85f)) {
                 gv.drawStaticPublic(proxy[c], gv.texWhiteId(), GameView.IDENTITY, 1f, 1f, 1f, 1f, 0f, 0.05f, 0f, 0);
             }
         }
@@ -376,6 +382,7 @@ public final class IslandRenderer {
         if (map == null) return;
         float cs = t.chunkSize;
         boolean sp = gv.isShadowPass();
+        float vegFarNow = vegFar(), fullTreeNow = fullTree();
         for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
             int c = cz * C + cx;
             float x0 = cx * cs, z0 = cz * cs, x1 = x0 + cs, z1 = z0 + cs;
@@ -383,10 +390,10 @@ public final class IslandRenderer {
             if (sp) {
                 if (focusX + shadowHalf < x0 || focusX - shadowHalf > x1 || focusZ + shadowHalf < z0 || focusZ - shadowHalf > z1) continue;
             } else {
-                if (dist > VEG_FAR_R) continue;
+                if (dist > vegFarNow) continue;
                 if (!visible(vp, x0, cMinY[c], z0, x1, cMaxY[c] + 14f, z1)) continue;
             }
-            boolean full = dist < FULL_TREE_R;
+            boolean full = dist < fullTreeNow;
             if (nBroad[c] > 0) drawInstanced(full ? treeFull : treeLow, instBroad[c], nBroad[c], 3, 0.08f);
             if (nPine[c] > 0) drawInstanced(full ? pineFull : pineLow, instPine[c], nPine[c], 3, 0.06f);
             if (nRock[c] > 0 && (sp || dist < 600f)) drawInstanced(rockMesh, instRock[c], nRock[c], 0, 0.1f);
@@ -504,38 +511,128 @@ public final class IslandRenderer {
     }
 
     /** Square-ish ram-air canopy (centre at origin, lines down to the jumper at y = -5). */
-    private static MeshBuilder.Mesh buildChute() {
-        MeshBuilder mb = new MeshBuilder();
-        int cells = 9;
-        float span = 7.2f, chord = 2.8f;
-        for (int i = 0; i < cells; i++) {
-            float u0 = i / (float) cells - 0.5f, u1 = (i + 1) / (float) cells - 0.5f;
-            float a0 = u0 * 1.6f, a1 = u1 * 1.6f;
-            float x0 = (float) Math.sin(a0) * span * 0.62f, y0 = (float) Math.cos(a0) * 1.6f - 1.6f;
-            float x1 = (float) Math.sin(a1) * span * 0.62f, y1 = (float) Math.cos(a1) * 1.6f - 1.6f;
-            boolean red = (i % 2) == 0;
-            float r = red ? 0.92f : 0.97f, g = red ? 0.22f : 0.86f, b = red ? 0.12f : 0.24f;
-            float nx = (float) Math.sin((a0 + a1) * 0.5f), ny = (float) Math.cos((a0 + a1) * 0.5f);
-            mb.quad(x0, y0 + 0.3f, -chord * 0.5f, 0f, 0f,
-                    x1, y1 + 0.3f, -chord * 0.5f, 1f, 0f,
-                    x1, y1 + 0.3f, chord * 0.5f, 1f, 1f,
-                    x0, y0 + 0.3f, chord * 0.5f, 0f, 1f,
-                    nx, ny, 0f, r, g, b);
-            mb.quad(x0, y0, chord * 0.5f, 0f, 0f,
-                    x1, y1, chord * 0.5f, 1f, 0f,
-                    x1, y1, -chord * 0.5f, 1f, 1f,
-                    x0, y0, -chord * 0.5f, 0f, 1f,
-                    -nx, -ny, 0f, r * 0.7f, g * 0.7f, b * 0.7f);
-            // suspension lines (thin boxes) every other cell
-            if (i % 2 == 0) {
-                float lx = (x0 + x1) * 0.5f, ly = (y0 + y1) * 0.5f;
-                float mx = lx * 0.5f, my = (ly - 5f) * 0.5f;
-                float len = (float) Math.sqrt(lx * lx + (ly + 5f) * (ly + 5f));
-                MeshBuilder tmp = mb;
-                tmp.addBox(mx * 0.9f, my, 0f, 0.025f, len, 0.025f, 0.2f, 0.2f, 0.2f);
+    public static final int CHUTE_SKINS = 5;
+    public static final String[] CHUTE_NAMES = {"GX CLASSIC", "ROYAL GOLD", "TIRANGA", "NEON CYBER", "RAKSHAS INFERNO"};
+    public final GxAssets.GpuMesh[] chuteSkins = new GxAssets.GpuMesh[CHUTE_SKINS];
+
+    /** Cell colour for each skin pattern. */
+    public static float[] chuteColor(int skin, int cell, int cells, boolean under) {
+        float r, g, b;
+        float t = cell / (float) (cells - 1);
+        switch (skin) {
+            case 1: {  // Royal Gold: gold / black with a white crown band
+                boolean k = (cell % 3) == 1;
+                r = k ? 0.10f : 1.0f; g = k ? 0.09f : 0.76f; b = k ? 0.08f : 0.18f;
+                if (cell == cells / 2) { r = 0.98f; g = 0.96f; b = 0.90f; }
+                break;
+            }
+            case 2: {  // Tiranga: saffron / white / green with a navy chakra cell
+                if (t < 0.34f) { r = 1.0f; g = 0.55f; b = 0.12f; }
+                else if (t < 0.67f) { r = 0.97f; g = 0.97f; b = 0.95f; }
+                else { r = 0.07f; g = 0.53f; b = 0.20f; }
+                if (cell == cells / 2) { r = 0.06f; g = 0.12f; b = 0.55f; }
+                break;
+            }
+            case 3: {  // Neon Cyber: dark with cyan / magenta neon stripes
+                int m = cell % 4;
+                if (m == 0) { r = 0.05f; g = 0.95f; b = 1.0f; }
+                else if (m == 2) { r = 1.0f; g = 0.10f; b = 0.80f; }
+                else { r = 0.07f; g = 0.07f; b = 0.12f; }
+                break;
+            }
+            case 4: {  // Rakshas Inferno: black -> crimson -> ember gradient
+                float e = 1f - Math.abs(t - 0.5f) * 2f;
+                r = 0.25f + 0.75f * e; g = 0.03f + 0.35f * e * e; b = 0.02f;
+                if ((cell & 1) == 1) { r *= 0.35f; g *= 0.35f; b = 0.02f; }
+                break;
+            }
+            default: { // GX Classic: red / yellow with white edges
+                boolean red = (cell % 2) == 0;
+                r = red ? 0.92f : 0.99f; g = red ? 0.20f : 0.80f; b = red ? 0.12f : 0.16f;
+                if (cell == 0 || cell == cells - 1) { r = 0.97f; g = 0.97f; b = 0.97f; }
+                break;
             }
         }
+        if (under) { r *= 0.62f; g *= 0.62f; b *= 0.62f; }
+        return new float[]{r, g, b};
+    }
+
+    /** Premium ram-air canopy: 13 cells with airfoil thickness, ribs, end stabilisers, cascaded lines + risers. */
+    public static MeshBuilder.Mesh buildChute(int skin) {
+        MeshBuilder mb = new MeshBuilder();
+        int cells = 13;
+        float span = 8.4f, chord = 3.1f, arc = 1.75f, thick = 0.34f;
+        float lineCol = skin == 3 ? 0.55f : 0.16f;
+        for (int i = 0; i < cells; i++) {
+            float u0 = i / (float) cells - 0.5f, u1 = (i + 1) / (float) cells - 0.5f;
+            float a0 = u0 * arc, a1 = u1 * arc;
+            float R = span * 0.56f;
+            float x0 = (float) Math.sin(a0) * R, y0 = (float) Math.cos(a0) * R * 0.42f - R * 0.42f;
+            float x1 = (float) Math.sin(a1) * R, y1 = (float) Math.cos(a1) * R * 0.42f - R * 0.42f;
+            float nx = (float) Math.sin((a0 + a1) * 0.5f), ny = (float) Math.cos((a0 + a1) * 0.5f);
+            float[] top = chuteColor(skin, i, cells, false), bot = chuteColor(skin, i, cells, true);
+            // airfoil: 4 chord segments, thick nose (front +Z) tapering to the trailing edge
+            int segs = 4;
+            for (int sgi = 0; sgi < segs; sgi++) {
+                float c0 = sgi / (float) segs, c1 = (sgi + 1) / (float) segs;
+                float z0 = chord * (0.5f - c0), z1 = chord * (0.5f - c1);
+                float h0 = thick * (float) Math.sin(Math.PI * Math.min(1f, 0.15f + c0 * 0.95f)) * (1f - c0 * 0.55f);
+                float h1 = thick * (float) Math.sin(Math.PI * Math.min(1f, 0.15f + c1 * 0.95f)) * (1f - c1 * 0.55f);
+                float puff = 0.05f;   // inflated cell crown
+                // top skin (bulged at mid-cell)
+                float xm = (x0 + x1) * 0.5f, ym = (y0 + y1) * 0.5f;
+                mb.quad(x0, y0 + h0, z0, 0f, 0f, xm, ym + h0 + puff, z0, 0.5f, 0f, xm, ym + h1 + puff, z1, 0.5f, 1f, x0, y0 + h1, z1, 0f, 1f,
+                        nx, ny, 0f, top[0], top[1], top[2]);
+                mb.quad(xm, ym + h0 + puff, z0, 0.5f, 0f, x1, y1 + h0, z0, 1f, 0f, x1, y1 + h1, z1, 1f, 1f, xm, ym + h1 + puff, z1, 0.5f, 1f,
+                        nx, ny, 0f, top[0], top[1], top[2]);
+                // bottom skin
+                mb.quad(x0, y0, z1, 0f, 0f, x1, y1, z1, 1f, 0f, x1, y1, z0, 1f, 1f, x0, y0, z0, 0f, 1f,
+                        -nx, -ny, 0f, bot[0], bot[1], bot[2]);
+            }
+            // nose: open cell mouths (dark) + rib
+            float hN = thick * (float) Math.sin(Math.PI * 0.15f);
+            mb.quad(x0, y0, chord * 0.5f, 0f, 0f, x1, y1, chord * 0.5f, 1f, 0f, x1, y1 + hN, chord * 0.5f, 1f, 1f, x0, y0 + hN, chord * 0.5f, 0f, 1f,
+                    0f, 0f, 1f, top[0] * 0.25f, top[1] * 0.25f, top[2] * 0.25f);
+            // rib wall at the left edge of each cell
+            mb.quad(x0, y0, -chord * 0.5f, 0f, 0f, x0, y0, chord * 0.5f, 1f, 0f, x0, y0 + thick, chord * 0.2f, 1f, 1f, x0, y0 + thick * 0.2f, -chord * 0.5f, 0f, 1f,
+                    -ny, nx, 0f, bot[0], bot[1], bot[2]);
+            // cascaded suspension lines: 3 per rib (front, mid, rear) converging on 2 riser points
+            if (i % 2 == 0 || i == cells - 1) {
+                float rx = x0 < 0f ? -0.32f : 0.32f;
+                for (int k = 0; k < 3; k++) {
+                    float lz = chord * (0.35f - k * 0.35f);
+                    addLine(mb, x0, y0, lz, rx, -5.0f, 0.05f, 0.012f, lineCol);
+                }
+            }
+        }
+        // end stabilisers (triangular fins)
+        for (int sd = -1; sd <= 1; sd += 2) {
+            float a = sd * arc * 0.5f, R = span * 0.56f;
+            float x = (float) Math.sin(a) * R, y = (float) Math.cos(a) * R * 0.42f - R * 0.42f;
+            float[] col = chuteColor(skin, sd < 0 ? 0 : cells - 1, cells, false);
+            mb.quad(x, y, chord * 0.45f, 0f, 0f, x, y, -chord * 0.45f, 1f, 0f, x + sd * 0.05f, y - 0.9f, -chord * 0.1f, 1f, 1f, x + sd * 0.05f, y - 0.9f, chord * 0.1f, 0f, 1f,
+                    sd, 0f, 0f, col[0], col[1], col[2]);
+        }
+        // risers + slider + toggles
+        for (int sd = -1; sd <= 1; sd += 2) {
+            addLine(mb, sd * 0.32f, -5.0f, 0f, sd * 0.24f, -5.9f, 0f, 0.03f, 0.12f);
+            mb.addBox(sd * 0.28f, -5.0f, 0f, 0.12f, 0.06f, 0.12f, 0.75f, 0.75f, 0.78f);
+        }
+        mb.addBox(0f, -4.2f, 0f, 0.9f, 0.04f, 0.7f, lineCol + 0.3f, lineCol + 0.3f, lineCol + 0.32f);
         return mb.build();
+    }
+
+    private static void addLine(MeshBuilder mb, float ax, float ay, float az, float bx, float by, float bz, float w, float col) {
+        float dx = bx - ax, dy = by - ay, dz = bz - az;
+        float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 1e-3f) return;
+        // thin quad strip (two crossed ribbons) along the line
+        float px = -dy / len * 0, pz = 0f;
+        float ox1 = w, oz1 = 0f, ox2 = 0f, oz2 = w;
+        mb.quad(ax - ox1, ay, az - oz1, 0f, 0f, ax + ox1, ay, az + oz1, 1f, 0f, bx + ox1, by, bz + oz1, 1f, 1f, bx - ox1, by, bz - oz1, 0f, 1f,
+                0f, 0f, 1f, col, col, col);
+        mb.quad(ax, ay, az - oz2 - px, 0f, 0f, ax, ay, az + oz2 + pz, 1f, 0f, bx, by, bz + oz2, 1f, 1f, bx, by, bz - oz2, 0f, 1f,
+                1f, 0f, 0f, col, col, col);
     }
 
     private static MeshBuilder.Mesh buildAirCrate() {
