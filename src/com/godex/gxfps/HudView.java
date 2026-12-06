@@ -173,6 +173,18 @@ public class HudView extends View {
     // ================================================================ DRAW DISPATCH
     @Override
     protected void onDraw(Canvas c) {
+        int sc = c.getSaveCount();
+        try {
+            drawImpl(c);
+        } catch (RuntimeException ex) {
+            CrashGuard.recovered("hud", ex);
+        } finally {
+            if (c.getSaveCount() > sc) c.restoreToCount(sc);
+            p.setShader(null); p.setAlpha(255); p.setStyle(Paint.Style.FILL);
+        }
+    }
+
+    private void drawImpl(Canvas c) {
         super.onDraw(c);
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
@@ -191,6 +203,14 @@ public class HudView extends View {
                 case GameState.SCREEN_LOADING: drawLoading(c, w, h); break;
                 case GameState.SCREEN_LOBBY:
                     drawLobby(c, w, h);
+                    if (CrashGuard.lastCrash != null && !modePicker && !royaleOpen) {
+                        float uu = Math.min(w, h);
+                        String msg = CrashGuard.lastCrash;
+                        if (msg.length() > 110) msg = msg.substring(0, 110) + "\u2026";
+                        p.setColor(Color.argb(170, 60, 0, 0));
+                        c.drawRect(0, h - uu * 0.05f, w, h, p);
+                        ui.text(c, "LAST SESSION ERROR (sent to log): " + msg, w * 0.5f, h - uu * 0.017f, uu * 0.019f, Color.rgb(255, 190, 170), Paint.Align.CENTER, false);
+                    }
                     if (modePicker) drawModePicker(c, w, h);
                     else if (royaleOpen) drawGoldRoyale(c, w, h);
                     break;
@@ -2120,6 +2140,15 @@ public class HudView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
+        try {
+            return touchImpl(ev);
+        } catch (RuntimeException ex) {
+            CrashGuard.recovered("touch", ex);
+            return true;
+        }
+    }
+
+    private boolean touchImpl(MotionEvent ev) {
         int action = ev.getActionMasked();
         int idx = ev.getActionIndex();
         int pid = ev.getPointerId(idx);

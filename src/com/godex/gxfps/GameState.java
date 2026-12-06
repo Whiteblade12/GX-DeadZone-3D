@@ -171,6 +171,7 @@ public class GameState {
     // QA hook (adb intent extras qa_x / qa_z / qa_rak): ground drop at a spot, early Rakshas near the player
     public static float qaX = -1f, qaZ = -1f, qaYaw = 0f;
     public static boolean qaRak = false;
+    public static int qaSpeed = 1;      // QA only: extra simulation steps per frame (fast-forward a match)
     public int coins = 0, fragCount = 0, smokeCount = 0, grenadeMode = 0;
     public int coinsEarnedTotal = 0;
     public float coinFlash = 0f;

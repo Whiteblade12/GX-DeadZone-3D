@@ -148,7 +148,7 @@ public final class IslandRenderer {
         }
         // macro colour map: 4096 on capable GPUs, 2048 on low tier
         if (texMap != 0) GLES30.glDeleteTextures(1, new int[]{texMap}, 0);
-        texMap = GxAssets.loadTextureScaled(ctx, "map/bharat_color.jpg", gv.lowTier() ? 2 : 1, gv.texWhiteId());
+        texMap = GxAssets.loadTextureScaled(ctx, "map/bharat_color.jpg", gv.mapSample(), gv.texWhiteId());
 
         instBroad = new int[NC]; instPine = new int[NC]; instRock = new int[NC]; instPalm = new int[NC];
         nBroad = new int[NC]; nPine = new int[NC]; nRock = new int[NC]; nPalm = new int[NC];
@@ -207,8 +207,13 @@ public final class IslandRenderer {
             }
             Level.MapDef m = map;
             if (m == null) return;
-            MeshBuilder.Mesh[] meshes = WorldBuilder.buildChunk(m, d.cWalls[c], d.cSlabs[c], d.cStairs[c], d.cDecor[c], d.cRoofs[c]);
-            ready.add(new Object[]{c, meshes});
+            try {
+                MeshBuilder.Mesh[] meshes = WorldBuilder.buildChunk(m, d.cWalls[c], d.cSlabs[c], d.cStairs[c], d.cDecor[c], d.cRoofs[c]);
+                ready.add(new Object[]{c, meshes});
+            } catch (Throwable ex) {             // v8.1: never let the chunk worker take the app down
+                CrashGuard.recovered("chunk " + c, ex);
+                ready.add(new Object[]{c, new MeshBuilder.Mesh[0]});
+            }
         }
     }
 
@@ -230,6 +235,8 @@ public final class IslandRenderer {
             int c = (Integer) r[0];
             if (!chunkRequested[c]) continue;
             MeshBuilder.Mesh[] ms = (MeshBuilder.Mesh[]) r[1];
+            GxAssets.GpuMesh[] old = chunkMeshes[c];   // v8.1: a duplicate build must not leak the previous VBOs
+            if (old != null) for (GxAssets.GpuMesh o : old) if (o != null) GLES30.glDeleteBuffers(1, new int[]{o.vbo}, 0);
             GxAssets.GpuMesh[] g = new GxAssets.GpuMesh[ms.length];
             for (int i = 0; i < ms.length; i++) g[i] = ms[i] != null ? GxAssets.fromMeshBuilder(ms[i]) : null;
             chunkMeshes[c] = g;

@@ -61,6 +61,21 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private final int[] texExtra = new int[17];
     int texWhiteId() { return texWhite; }
     boolean lowTier() { return LOW_TIER; }
+    /** v8.1: device RAM in GB (phones under ~7 GB get the half-res 2048 map texture to avoid memory kills). */
+    private float ramGb = -1f;
+    float ramGb() {
+        if (ramGb < 0f) {
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+                android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                ramGb = mi.totalMem / (1024f * 1024f * 1024f);
+            } catch (Throwable t) { ramGb = 4f; }
+            android.util.Log.i("GXDeadZone", "device RAM " + ramGb + " GB");
+        }
+        return ramGb;
+    }
+    int mapSample() { return LOW_TIER || ramGb() < 7f ? 2 : 1; }
     int quality() { return gs.graphicsQuality; }
     // v7 perf: fog computed once per frame; everything past ~97% fog is culled (terrain, proxies)
     private float fogStart = 110f, fogDens = 0.0016f;
@@ -409,6 +424,20 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     // ================================================================ FRAME
     @Override
     public void onDrawFrame(GL10 unused) {
+        // v8.1: a rare glitch in one frame must never kill the whole match
+        try {
+            frameImpl();
+        } catch (OutOfMemoryError oom) {
+            CrashGuard.recovered("frame/OOM", oom);
+            System.gc();
+        } catch (RuntimeException ex) {
+            CrashGuard.recovered("frame", ex);
+            lastFrameNs = System.nanoTime();
+        }
+        if (hud != null) hud.postInvalidate();
+    }
+
+    private void frameImpl() {
         // v7: let the UI thread (touch / HUD draw) grab the shared lock first - avoids input-dispatch ANRs
         yieldToUi();
         long now = System.nanoTime();
@@ -418,6 +447,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         while (LOW_TIER && dt > 0.1f) { gs.update(0.1f); dt -= 0.1f; }   // emulator: keep real-time pace
 
         gs.update(dt);
+        for (int k = 1; k < GameState.qaSpeed; k++) gs.update(dt);
         if (!LOW_TIER && gs.graphicsQuality != appliedQuality) {
             final int q = gs.graphicsQuality;
             appliedQuality = q;
@@ -447,7 +477,6 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             gs.viewProjValid = true;
             updateAudioCues();
         }
-        if (hud != null) hud.postInvalidate();
         dbgFrames++;
         dbgAccum += dt;
         if (dbgAccum > 5f) {

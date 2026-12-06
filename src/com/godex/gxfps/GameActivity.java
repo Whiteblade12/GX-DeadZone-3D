@@ -24,6 +24,7 @@ public class GameActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashGuard.install(getApplicationContext());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             WindowManager.LayoutParams wlp = getWindow().getAttributes();
@@ -43,6 +44,7 @@ public class GameActivity extends Activity {
             GameState.qaRak = qi.getBooleanExtra("qa_rak", false);
             GameState.qaYaw = qi.getFloatExtra("qa_yaw", 0f);
         }
+        if (qi != null) GameState.qaSpeed = Math.max(1, Math.min(8, qi.getIntExtra("qa_speed", 1)));
         hudView = new HudView(this, gameState);
         glView = new GameView(this, gameState, hudView);
 

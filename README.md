@@ -1,4 +1,4 @@
-# Bharat Battle Royale by GX Studio (v8.0)
+# Bharat Battle Royale by GX Studio (v8.1)
 
 A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by **GX Studio**, inspired by Free Fire and BGMI.
 
@@ -18,6 +18,30 @@ A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by
 | ![gt](screenshots/v8_09_golden_temple.jpg) | ![isro](screenshots/v8_10_isro_launchpad.jpg) |
 | **Charminar, Hyderabad** | **Statue of Unity, Kevadia** |
 | ![charminar](screenshots/v8_11_charminar.jpg) | ![sou](screenshots/v8_12_statue_of_unity.jpg) |
+
+<p align="center"><img src="art/app_icon_512.png" width="160" alt="Bharat Battle Royale app icon"/></p>
+
+## What's new in v8.1: stability and app icon
+
+### Crash and freeze fixes
+- **Crash safety net:** a rare error in a single frame, HUD draw, touch event or the background building-streaming thread no longer kills the match. That one frame is skipped and the game keeps running.
+- **Crash reports:** if the app does crash, the stack trace is saved on the phone (`files/last_crash.txt`, logcat tag `GXCRASH`). It appears as a red line at the bottom of the lobby on the next launch, so the exact cause can be reported and fixed.
+- **Less memory on mid-range phones:** phones with less than about 7 GB RAM now load the 2048 x 2048 BHARAT map texture instead of 4096 x 4096. This saves about 70 MB of GPU memory, which reduces the chance of Android killing the game mid-match.
+- **GPU leak fix:** when a building chunk was re-streamed before its first build finished, the old GPU buffers were never freed. They are now.
+- **Tested** on the emulator: a full fast-forwarded match ran through the Rakshas awakening, zone reveal, first and second shrink and 85 bot deaths with no crash, no freeze and flat memory (about 95 MB).
+
+### No more ocean drops
+- The plane route now picks the line with the most mainland under it.
+- **Auto-jump** fires before the route leaves land. Bots also jump only over land.
+- **Auto-glide:** if you don't steer during freefall or the parachute, you glide to the nearest city.
+
+| Auto-glide into Guwahati | Landed next to the Assam tea stall |
+|---|---|
+| ![glide](screenshots/v81_auto_glide_guwahati.jpg) | ![landed](screenshots/v81_landed_at_stall.jpg) |
+
+### New app icon
+- A commando in a saffron scarf with a glowing map of India and a gold GX Studio emblem.
+- Ships as an adaptive icon (round, squircle and legacy versions) for all screen densities.
 
 ## What's new in v8.0: the BHARAT map
 

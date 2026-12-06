@@ -59,6 +59,7 @@ public final class BattleRoyale {
     public final Zone zone = new Zone();
     public final List<Airdrop> drops = new ArrayList<Airdrop>();
     public final List<FeedLine> feed = new ArrayList<FeedLine>();
+    public float landT0 = 0.1f, landT1 = 0.9f;          // v8.1: route segment that is over land
     public float planeAx, planeAz, planeBx, planeBz, planeT;  // t: 0..1 along the route
     public boolean planeActive;
     public float planeX, planeY, planeZ, planeYaw;
@@ -105,12 +106,41 @@ public final class BattleRoyale {
     public void begin() {
         Level.MapDef m = gs.map;
         float S = m.worldSize;
-        // Random route across the island through the middle third
-        float ang = rng.nextFloat() * 6.2832f;
-        float cx = S * (0.38f + rng.nextFloat() * 0.24f), cz = S * (0.38f + rng.nextFloat() * 0.24f);
+        // v8.1: random route across the mainland - try several and keep the one with the most land under it,
+        // then remember where it enters / leaves land so nobody is ever auto-ejected over the ocean.
+        float ang = 0f, cx = S * 0.5f, cz = S * 0.5f, bestLand = -1f;
+        for (int attempt = 0; attempt < 14; attempt++) {
+            float a = rng.nextFloat() * 6.2832f;
+            float x0 = S * (0.38f + rng.nextFloat() * 0.24f), z0 = S * (0.38f + rng.nextFloat() * 0.24f);
+            if (m.big != null && !m.big.pois.isEmpty()) {
+                BigMap.Poi pp = m.big.pois.get(rng.nextInt(m.big.pois.size()));
+                if (!isLand(pp.x, pp.z)) continue;
+                x0 = pp.x + (rng.nextFloat() - 0.5f) * 120f; z0 = pp.z + (rng.nextFloat() - 0.5f) * 120f;
+            }
+            float ddx = (float) Math.sin(a), ddz = (float) Math.cos(a), land = 0f;
+            for (int k = 0; k <= 60; k++) {
+                float tt = k / 60f, px = x0 + ddx * S * 0.75f * (tt * 2f - 1f), pz = z0 + ddz * S * 0.75f * (tt * 2f - 1f);
+                if (isLand(px, pz)) land++;
+            }
+            if (land > bestLand) { bestLand = land; ang = a; cx = x0; cz = z0; }
+        }
         float dx = (float) Math.sin(ang), dz = (float) Math.cos(ang);
         planeAx = cx - dx * S * 0.75f; planeAz = cz - dz * S * 0.75f;
         planeBx = cx + dx * S * 0.75f; planeBz = cz + dz * S * 0.75f;
+        landT0 = 0.1f; landT1 = 0.9f;
+        {
+            int first = -1, last = -1;
+            for (int k = 0; k <= 400; k++) {
+                float tt = k / 400f;
+                if (isLand(planeAx + (planeBx - planeAx) * tt, planeAz + (planeBz - planeAz) * tt)) { if (first < 0) first = k; last = k; }
+            }
+            if (first >= 0) {
+                float len = (float) Math.hypot(planeBx - planeAx, planeBz - planeAz);
+                float margin = 90f / len;                       // freefall drift forward ~= 90 m
+                landT0 = Math.min(0.93f, first / 400f + margin * 0.3f);
+                landT1 = Math.max(landT0 + 0.02f, Math.min(0.93f, last / 400f - margin));
+            }
+        }
         planeT = 0f;
         planeActive = true;
         planeYaw = (float) Math.atan2(dx, dz);
@@ -155,7 +185,7 @@ public final class BattleRoyale {
         e.airPhase = GameState.AIR_PLANE;
         // bots jump spread along the route, biased to the middle
         float u = rng.nextFloat();
-        e.jumpAt = 0.18f + 0.64f * (0.5f + (u - 0.5f) * Math.abs(u - 0.5f) * 2f);
+        e.jumpAt = landT0 + (landT1 - landT0) * (0.5f + (u - 0.5f) * Math.abs(u - 0.5f) * 2f);
         // choose a landing POI near the route (closer = more likely), hot drops get crowded
         BigMap.Poi best = null;
         float bestScore = 1e9f;
@@ -175,6 +205,29 @@ public final class BattleRoyale {
         e.attackCd = 1f;
         e.x = planeAx; e.z = planeAz; e.y = PLANE_ALT;
         return e;
+    }
+
+    private BigMap.Poi autoPoi;
+    private float autoPoiT;
+
+    /** Nearest city on land (prefers cities ahead of the current drift so the glide looks natural). */
+    private BigMap.Poi nearestLandPoi(float x, float z) {
+        if (gs.map.big == null) return null;
+        BigMap.Poi best = null;
+        float bd = 1e18f;
+        for (int i = 0; i < gs.map.big.pois.size(); i++) {
+            BigMap.Poi p = gs.map.big.pois.get(i);
+            if (!isLand(p.x, p.z)) continue;
+            float dx = p.x - x, dz = p.z - z, d = dx * dx + dz * dz;
+            if (d < bd) { bd = d; best = p; }
+        }
+        return best;
+    }
+
+    private boolean isLand(float x, float z) {
+        float S = gs.map.worldSize;
+        if (x < 20f || z < 20f || x > S - 20f || z > S - 20f) return false;
+        return gs.map.terrain == null || gs.map.terrain.height(x, z) > 1.5f;
     }
 
     private float distToRoute(float x, float z) {
@@ -235,7 +288,7 @@ public final class BattleRoyale {
         if (gs.airPhase == GameState.AIR_PLANE) {
             gs.posX = planeX; gs.posY = planeY - 2f; gs.posZ = planeZ;
             // force-eject at the end of the island
-            if (planeT > 0.93f) jump();
+            if (planeT > landT1) { jump(); gs.showBanner("AUTO-JUMP  \u2022  LAST LAND ON ROUTE"); }
         }
         if (planeT >= 1.05f) planeActive = false;
     }
@@ -244,6 +297,7 @@ public final class BattleRoyale {
     public void jump() {
         if (gs.airPhase != GameState.AIR_PLANE) return;
         gs.airPhase = GameState.AIR_FREEFALL;
+        autoPoi = null; autoPoiT = 0f;
         gs.posX = planeX; gs.posY = planeY - 4f; gs.posZ = planeZ;
         float s = PLANE_SPEED * 0.35f;
         gs.velX = (float) Math.sin(planeYaw) * s;
@@ -287,6 +341,16 @@ public final class BattleRoyale {
                 if (fwd < 0f) { hTarget = 3f; vTarget = -5.0f; }
             }
             float wx = (fx * Math.max(0.25f, fwd) + rx * jx * 0.6f), wz = (fz * Math.max(0.25f, fwd) + rz * jx * 0.6f);
+            // v8.1 auto-glide: with no stick input the player drifts toward the nearest city instead of out to sea
+            if (Math.abs(jx) < 0.12f && Math.abs(jy) < 0.12f) {
+                if (autoPoi == null || autoPoiT <= 0f) { autoPoi = nearestLandPoi(gs.posX, gs.posZ); autoPoiT = 3f; }
+                autoPoiT -= dt;
+                if (autoPoi != null) {
+                    float ax = autoPoi.x - gs.posX, az = autoPoi.z - gs.posZ, ad = (float) Math.hypot(ax, az);
+                    if (ad > 12f) { wx = ax / ad; wz = az / ad; if (ad < 60f) hTarget *= ad / 60f; }
+                    else { wx = 0f; wz = 0f; }
+                }
+            }
             float wl = (float) Math.hypot(wx, wz);
             if (wl > 1e-3f) { wx /= wl; wz /= wl; }
             float resp = chute ? 1.6f : 1.2f;
