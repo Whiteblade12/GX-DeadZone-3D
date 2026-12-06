@@ -77,6 +77,7 @@ public class GameActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (gameState != null) gameState.lan.close();
         if (sound != null) sound.shutdown();
         super.onDestroy();
     }
@@ -102,6 +103,14 @@ public class GameActivity extends Activity {
     public void onBackPressed() {
         if (gameState != null) {
             synchronized (gameState) {
+                if (gameState.screen == GameState.SCREEN_SETTINGS || gameState.screen == GameState.SCREEN_LAN) {
+                    if (gameState.screen == GameState.SCREEN_LAN) gameState.lan.close();
+                    gameState.saveSettings();
+                    gameState.screen = GameState.SCREEN_LOBBY;
+                    if (hudView != null) hudView.invalidate();
+                    return;
+                }
+                if (gameState.screen == GameState.SCREEN_LOADING || gameState.screen == GameState.SCREEN_SPLASH) return;
                 if (gameState.screen == GameState.SCREEN_HOWTO) {
                     gameState.screen = GameState.SCREEN_LOBBY;
                     if (hudView != null) hudView.invalidate();
@@ -115,7 +124,7 @@ public class GameActivity extends Activity {
                 if (gameState.screen == GameState.SCREEN_PAUSED
                         || gameState.screen == GameState.SCREEN_GAMEOVER
                         || gameState.screen == GameState.SCREEN_VICTORY) {
-                    gameState.screen = GameState.SCREEN_LOBBY;
+                    gameState.goToLobby();
                     if (hudView != null) hudView.invalidate();
                     return;
                 }

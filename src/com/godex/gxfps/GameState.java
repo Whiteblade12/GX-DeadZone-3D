@@ -18,7 +18,11 @@ public class GameState {
     public static final int SCREEN_PAUSED = 2;
     public static final int SCREEN_HOWTO = 3;
     public static final int SCREEN_GAMEOVER = 4;
-    public static final int SCREEN_VICTORY = 5; // BOOYAH!
+    public static final int SCREEN_VICTORY = 5; // BRAVO WIN!
+    public static final int SCREEN_SPLASH = 6;   // GX Studio logo
+    public static final int SCREEN_LOADING = 7;  // tips + loading bar
+    public static final int SCREEN_SETTINGS = 8; // HUD customizer / sensitivity
+    public static final int SCREEN_LAN = 9;      // LAN lobby
 
     // 5 Iconic Free Fire Weapons
     public static final int W_USP = 0;
@@ -62,6 +66,28 @@ public class GameState {
         public boolean alive = true;
         public float deathAnim;       // 0 -> 1 smooth fall
         public float deathTimer;
+        // ---- v6 battle royale bot state
+        public String name = "Bot";
+        public int team = 1;          // 0 = player's squad (LAN/squad BR), >=1 hostile
+        public int airPhase;          // GameState.AIR_* (plane/freefall/chute) - ground AI paused while airborne
+        public float vy;              // vertical speed while airborne
+        public float jumpAt;          // plane progress (0..1) at which this bot jumps
+        public float roamX, roamZ;    // current roam/loot goal
+        public float roamTimer;
+        public boolean engaged;       // fighting the player
+        public float reaction;        // seconds before first shot after spotting (human-like delay)
+        public float lastSeen;        // time since LOS to the player
+        public float simTimer;        // coarse far-sim accumulator
+        public int kills;
+        public boolean dummy;         // training target (never moves / shoots)
+        public float fightCd;         // bot-vs-bot skirmish cooldown
+        // ---- v6 LAN replication
+        public boolean remote;        // another human on the LAN (puppet)
+        public boolean netBot;        // client-side puppet of a host-simulated bot
+        public boolean friendly;      // on my team: never targeted by my shots
+        public int netId;             // peer id (remote) or bot id (host)
+        public float netTimer;        // seconds since last network update
+        public float tx, ty, tz, tyaw;// interpolation targets
     }
 
     public static class Vehicle {
@@ -71,6 +97,7 @@ public class GameState {
         public float speed;           // m/s signed
         public float steer;           // -1 .. +1
         public float wheelSpin;       // radians
+        public float pitch, roll;     // v6: terrain-aligned body attitude
         public float hp = 400f, maxHp = 400f;
     }
 
@@ -89,6 +116,7 @@ public class GameState {
         public boolean active = true;
         public float respawnTimer;
         public float spin;
+        public boolean premium;        // airdrop loot (golden glow)
     }
 
     public static class Tracer {
@@ -180,6 +208,10 @@ public class GameState {
 
     // ---- Input Controls ----
     public float moveJoyX = 0f, moveJoyY = 0f;
+    public float botDamageMul = 1f, botAccuracyMul = 1f;
+    public float sensCam = 1f, sensAds = 1f;               // settings screen   // difficulty knobs (training/easy)
+    public float lastShotTimer = 99f;                      // seconds since the player fired (bots hear gunfire)
+    public BattleRoyale br;                                // v6 100-player director (Classic mode)
     public boolean fireHeld = false;
 
     // ---- HUD Feedback ----
@@ -213,23 +245,144 @@ public class GameState {
     private final SharedPreferences prefs;
     public final SoundEngine sound;
 
+    // ---------------------------------------------------------------- v6 loading pipeline
+    private final android.content.res.AssetManager assets;
+    private static Level.MapDef cachedIsland;          // immutable world geometry, reused between matches
+    public volatile float loadProgress = 0f;
+    public volatile String loadStage = "";
+    public volatile boolean awaitGpu = false;     // loader done, waiting for GameView upload
+    public int tipIndex = 0;
+    private Thread loader;
+
+    // ---------------------------------------------------------------- v6 LAN + settings
+    public final LanSession lan;
+    public boolean lanMatch;                     // current match is a LAN match
+    private int nextBotNetId = 1;
+    public String playerName;
+    public int graphicsQuality = 1;              // 0 smooth, 1 balanced, 2 ultra
+    public boolean showFps = false;
+    public SharedPreferences prefs() { return prefs; }
+    public float splashTimer = 0f;
+    public float lobbySpin = 0.35f;               // lobby showcase rotation (drag to spin)
+    public int lobbyWeapon = W_SCAR;
+    public float matchTime = 0f;
+    public int damageDealt = 0;
+    public float musicVol = 1f, sfxVol = 1f;
+
+    public void saveSettings() {
+        prefs.edit().putFloat("sens_cam", sensCam).putFloat("sens_ads", sensAds).putString("player_name", playerName)
+                .putInt("gfx", graphicsQuality).putBoolean("fps", showFps)
+                .putFloat("music_vol", musicVol).putFloat("sfx_vol", sfxVol).apply();
+        if (sound != null) sound.setVolumes(musicVol, sfxVol);
+    }
+
     public GameState(Context ctx, SoundEngine sound) {
+        this.assets = ctx.getAssets();
         this.sound = sound;
         this.prefs = ctx.getSharedPreferences("gx_deadzone_ff_v4", Context.MODE_PRIVATE);
         this.highScore = prefs.getInt("high_score", 0);
+        this.sensCam = prefs.getFloat("sens_cam", 1f);
+        this.sensAds = prefs.getFloat("sens_ads", 1f);
+        this.graphicsQuality = prefs.getInt("gfx", 1);
+        this.showFps = prefs.getBoolean("fps", false);
+        this.musicVol = prefs.getFloat("music_vol", 1f);
+        this.sfxVol = prefs.getFloat("sfx_vol", 1f);
+        if (sound != null) sound.setVolumes(musicVol, sfxVol);
+        this.lan = new LanSession(ctx, this);
+        this.playerName = prefs.getString("player_name", lan.myName);
+        if (!prefs.contains("player_name")) prefs.edit().putString("player_name", playerName).apply();
+        this.lan.myName = playerName;
         this.map = Level.buildMap(gameMode);
+        this.screen = SCREEN_SPLASH;
+        if (sound != null) sound.playScreenMusic(SCREEN_SPLASH);
     }
 
     public synchronized void selectMode(int mode) {
-        if (mode < 0 || mode > 2) mode = 0;
+        if (mode < 0 || mode > 3) mode = 0;
         this.gameMode = mode;
-        this.map = Level.buildMap(mode);
-        this.mapDirty = true;
+    }
+
+    /** Lobby START: show the tips/loading screen while the world is prepared on a worker thread. */
+    public synchronized void requestStart() {
+        if (screen == SCREEN_LOADING) return;
+        screen = SCREEN_LOADING;
+        loadProgress = 0f;
+        loadStage = "Preparing match...";
+        tipIndex = (int) (Math.random() * 1000);
+        if (sound != null) sound.playScreenMusic(SCREEN_LOADING);
+        final int mode = gameMode;
+        loader = new Thread(new Runnable() {
+            @Override public void run() {
+                long t0 = System.currentTimeMillis();
+                Level.MapDef m = null;
+                try {
+                    if (mode == Level.MODE_CLASSIC_BR) m = loadIsland();
+                } catch (Throwable e) {
+                    android.util.Log.e("GXDeadZone", "island load failed", e);
+                    m = null;
+                }
+                if (m == null) {
+                    loadStage = "Building arena...";
+                    m = Level.buildMap(mode == Level.MODE_CLASSIC_BR ? Level.MODE_SURVIVAL : mode);
+                }
+                loadProgress = 0.92f;
+                loadStage = "Spawning players...";
+                // keep the tips readable for a moment even on fast phones
+                long min = mode == Level.MODE_CLASSIC_BR ? 3800 : 2400;
+                while (System.currentTimeMillis() - t0 < min) {
+                    loadProgress = Math.min(0.99f, loadProgress + 0.004f);
+                    try { Thread.sleep(30); } catch (InterruptedException ignored) {}
+                }
+                synchronized (GameState.this) {
+                    map = m;
+                    startNewGame();
+                    // hold the loading screen until the GL thread has uploaded the world
+                    awaitGpu = true;
+                    screen = SCREEN_LOADING;
+                    loadStage = "Streaming world to GPU...";
+                    loadProgress = 0.97f;
+                }
+            }
+        }, "gx-loader");
+        loader.start();
+    }
+
+    private Level.MapDef loadIsland() throws Exception {
+        if (cachedIsland != null) { loadProgress = 0.85f; return cachedIsland; }
+        loadStage = "Loading Erangel-X terrain...";
+        loadProgress = 0.08f;
+        Terrain t = Terrain.load(assets, "map/erangel_h.bin");
+        if (t == null) return null;
+        loadProgress = 0.30f;
+        loadStage = "Raising 938 buildings...";
+        Level.MapDef m = BigMap.build(assets, t);
+        loadProgress = 0.82f;
+        loadStage = "Planting 13,000 trees...";
+        cachedIsland = m;
+        return m;
+    }
+
+    /** Back to the premium lobby (light backdrop map so the lobby renders fast). */
+    public synchronized void goToLobby() {
+        if (lanMatch) { lanMatch = false; lan.close(); }
+        screen = SCREEN_LOBBY;
+        br = null;
+        airPhase = AIR_NONE;
+        enemies.clear();
+        glooWalls.clear();
+        map = Level.buildMap(Level.MODE_CLASSIC_BR);
+        mapDirty = true;
+        fireHeld = false;
+        moveJoyX = moveJoyY = 0f;
+        if (sound != null) { sound.stopWind(); sound.stopPlaneLoop(); sound.playScreenMusic(SCREEN_LOBBY); }
     }
 
     public synchronized void startNewGame() {
-        map = Level.buildMap(gameMode);
+        if (map == null) map = Level.buildMap(gameMode);
         mapDirty = true;
+        airPhase = AIR_NONE;
+        proning = false; proneBlend = 0f; swimming = false;
+        br = null;
 
         posX = map.playerX;
         posY = map.playerY;
@@ -254,6 +407,11 @@ public class GameState {
         kills = 0;
         headshots = 0;
         tdmEnemyScore = 0;
+        matchTime = 0f;
+        damageDealt = 0;
+        deathCause = "";
+        lastHitBy = "";
+        finalRank = 0;
 
         for (int i = 0; i < 5; i++) {
             owned[i] = false;
@@ -310,7 +468,7 @@ public class GameState {
             float[] vd = map.vehicles.get(i);
             Vehicle v = new Vehicle();
             v.type = (int) vd[0];
-            v.x = vd[1]; v.y = 0f; v.z = vd[2]; v.yaw = vd[3];
+            v.x = vd[1]; v.z = vd[2]; v.yaw = vd[3]; v.y = groundY(v.x, v.z);
             vehicles.add(v);
         }
 
@@ -323,7 +481,25 @@ public class GameState {
             pickups.add(p);
         }
 
-        if (gameMode == Level.MODE_CLASSIC_BR) {
+        if (!lanMatch) nextBotNetId = 1;
+        if (gameMode == Level.MODE_CLASSIC_BR && map.big != null) {
+            br = new BattleRoyale(this);
+            if (lanMatch) { br.seed(lan.seed); br.netClient = !lan.isHost; }
+            br.begin();
+            for (int i = 0; i < enemies.size(); i++) enemies.get(i).netId = nextBotNetId++;
+            owned[W_MP40] = false; magAmmo[W_MP40] = 0; reserveAmmo[W_MP40] = 0;
+            currentWeapon = W_USP;
+            vestLevel = 0; vestHp = 0f; helmetLevel = 0; helmetHp = 0f;
+            glooCount = 1; medkitCount = 1;
+            showBanner("WELCOME TO ERANGEL-X  \u2022  TAP JUMP TO DIVE");
+        } else if (gameMode == Level.MODE_TRAINING) {
+            for (int w = 0; w < 5; w++) { owned[w] = true; magAmmo[w] = MAG_SIZE[w]; reserveAmmo[w] = 999; }
+            currentWeapon = W_SCAR;
+            vestLevel = 3; vestHp = 200f; helmetLevel = 3; helmetHp = 200f;
+            glooCount = 9; medkitCount = 9;
+            for (int i = 0; i < map.spawns.size(); i++) spawnDummy(map.spawns.get(i));
+            showBanner("TRAINING GROUND  \u2022  INFINITE AMMO");
+        } else if (gameMode == Level.MODE_CLASSIC_BR) {
             zoneCenterX = map.worldSize * 0.5f + (rng.nextFloat() - 0.5f) * 8f;
             zoneCenterZ = map.worldSize * 0.5f + (rng.nextFloat() - 0.5f) * 8f;
             zoneRadius = map.worldSize * 0.72f;
@@ -333,6 +509,19 @@ public class GameState {
             toSpawnInWave = 14;
             spawnCooldown = 0.2f;
             showBanner("CLASSIC BATTLE ROYALE  \u2022  SURVIVE TO #1!");
+        } else if (gameMode == Level.MODE_CLASH_TDM && lanMatch) {
+            // 4v4 LAN: bots top BRAVO up to 4 (host only), humans spawn at their team base
+            int bravoHumans = lan.myTeam == 1 ? 1 : 0;
+            for (LanSession.Peer pr : lan.peers) if (pr.team == 1) bravoHumans++;
+            toSpawnInWave = lan.isHost ? Math.max(0, 4 - bravoHumans) : 0;
+            spawnCooldown = 0.5f;
+            if (lan.myTeam == 1) {
+                posX = map.worldSize - map.playerX; posZ = map.worldSize - map.playerZ;
+                posY = groundY(posX, posZ);
+                yaw = map.playerYaw + (float) Math.PI;
+            }
+            posX += (lan.myId % 4) * 1.4f - 2f;
+            showBanner("LAN 4v4  \u2022  " + lan.teamName(lan.myTeam) + "  \u2022  FIRST TO " + LanSession.TDM_TARGET);
         } else if (gameMode == Level.MODE_CLASH_TDM) {
             toSpawnInWave = 5;
             spawnCooldown = 0.2f;
@@ -343,6 +532,7 @@ public class GameState {
         }
 
         screen = SCREEN_PLAYING;
+        if (sound != null) sound.playScreenMusic(SCREEN_PLAYING);
     }
 
     private void beginSurvivalWave(int w) {
@@ -353,7 +543,7 @@ public class GameState {
         showBanner("SURVIVAL WAVE " + w + "  \u2022  INCOMING SQUADS!");
     }
 
-    private void showBanner(String txt) {
+    public void showBanner(String txt) {
         bannerText = txt;
         bannerTimer = 2.6f;
     }
@@ -371,6 +561,11 @@ public class GameState {
 
     public synchronized void jump() {
         if (screen != SCREEN_PLAYING || drivingVehicle != null) return;
+        if (br != null && airPhase == AIR_PLANE) { br.jump(); return; }
+        if (br != null && airPhase == AIR_FREEFALL) { br.openChute(); return; }
+        if (airPhase != AIR_NONE) return;
+        if (proning) { proning = false; crouching = true; return; }      // BGMI: jump from prone = get up
+        if (crouching) { crouching = false; return; }
         if (onGround || coyoteTimer > 0f) {
             velY = 5.95f;
             onGround = false;
@@ -381,24 +576,43 @@ public class GameState {
     }
 
     public synchronized void toggleCrouch() {
-        if (screen != SCREEN_PLAYING || drivingVehicle != null) return;
+        if (screen != SCREEN_PLAYING || drivingVehicle != null || airPhase != AIR_NONE || swimming) return;
+        if (proning) { proning = false; crouching = true; return; }
         crouching = !crouching;
         if (crouching) sprintLocked = false;
+    }
+
+    public synchronized void toggleProne() {
+        if (screen != SCREEN_PLAYING || drivingVehicle != null || airPhase != AIR_NONE || swimming) return;
+        proning = !proning;
+        if (proning) { crouching = false; sprintLocked = false; if (sound != null) sound.playProne(); }
     }
 
     public synchronized void toggleSprintLock() {
         if (screen != SCREEN_PLAYING || drivingVehicle != null) return;
         sprintLocked = !sprintLocked;
         if (sprintLocked) {
+            proning = false;
             crouching = false;
             scoped = false;
         }
     }
 
     public synchronized void toggleScope() {
-        if (screen != SCREEN_PLAYING || drivingVehicle != null) return;
+        if (screen != SCREEN_PLAYING || drivingVehicle != null || airPhase != AIR_NONE) return;
         scoped = !scoped;
         if (scoped) sprintLocked = false;
+        if (sound != null) sound.playScope();
+    }
+
+    /** Context action: open airdrop crate when standing next to it. */
+    public synchronized boolean tryOpenCrate() {
+        if (br == null) return false;
+        BattleRoyale.Airdrop d = br.nearestClosedDrop(posX, posZ, 2.6f);
+        if (d == null) return false;
+        if (br.netClient) lan.sendOpenCrate(br.drops.indexOf(d));
+        br.openAirdrop(d);
+        return true;
     }
 
     public synchronized void selectWeapon(int slot) {
@@ -445,11 +659,11 @@ public class GameState {
         showBanner("MEDKIT USED  +55 HP!");
     }
 
-    /** Instant Free Fire Gloo Wall Shield deployment right in front of player aim! */
+    /** GX Studio SHIELD WALL: a block wall that tears up out of the earth in front of the player. */
     public synchronized void deployGlooWall() {
-        if (screen != SCREEN_PLAYING || drivingVehicle != null) return;
+        if (screen != SCREEN_PLAYING || drivingVehicle != null || airPhase != AIR_NONE || swimming) return;
         if (glooCount <= 0) {
-            showBanner("NO GLOO WALLS LEFT!");
+            showBanner("NO SHIELD WALLS LEFT!");
             return;
         }
         glooCount--;
@@ -464,13 +678,17 @@ public class GameState {
         gw.x = gx;
         gw.y = gy;
         gw.z = gz;
-        gw.yaw = yaw + (float) Math.PI; // convex crystal front faces outward!
-        gw.deployScale = 0.2f;
+        gw.yaw = yaw + (float) Math.PI; // "GX STUDIO" face looks back at the player
+        gw.deployScale = 0.0f;
+        gw.hp = gw.maxHp = 320f;
         glooWalls.add(gw);
 
         if (glooWalls.size() > 8) glooWalls.remove(0);
-        sound.playGloo();
-        spawnBurst(gx, gy + 0.9f, gz, 14, 0.25f, 0.92f, 1.0f);
+        sound.playShieldRise();
+        screenShake = Math.max(screenShake, 0.38f);
+        // earth eruption: dirt chunks + dust
+        spawnBurst(gx, gy + 0.2f, gz, 22, 0.42f, 0.33f, 0.22f);
+        spawnBurst(gx, gy + 0.5f, gz, 12, 0.60f, 0.55f, 0.48f);
     }
 
     /** Enter or Exit a nearby 3D Jeep / Monster Pickup Truck! */
@@ -501,7 +719,7 @@ public class GameState {
     /** Look rotation + Free Fire "Drag-Up Headshot" support when dragging Fire button! */
     public synchronized void addLookDelta(float dx, float dy, boolean fromFireButton) {
         if (screen != SCREEN_PLAYING) return;
-        float sens = scoped ? 0.0024f : 0.0046f;
+        float sens = scoped ? 0.0024f * sensAds * (currentWeapon == W_AWM ? 0.55f : 1f) : 0.0046f * sensCam;
         yaw -= dx * sens;
         float pitchScale = (fromFireButton && dy < 0f) ? 1.28f : 1.0f; // crisp upward drag-headshot feel!
         pitch = clamp(pitch - dy * sens * pitchScale, -1.18f, 1.12f);
@@ -545,9 +763,15 @@ public class GameState {
     public synchronized void update(float dt) {
         if (dt > 0.05f) dt = 0.05f;
         clock += dt;
+        if (screen == SCREEN_SPLASH) {
+            splashTimer += dt;
+            if (splashTimer > 4.2f) { screen = SCREEN_LOBBY; if (sound != null) sound.playScreenMusic(SCREEN_LOBBY); }
+        }
+        if (lan.active || screen == SCREEN_LAN) lan.update(dt);
 
         if (screen != SCREEN_PLAYING) return;
 
+        matchTime += dt;
         // Decay timers & smooth blends
         if (fireTimer > 0f) fireTimer -= dt;
         if (muzzleTimer > 0f) muzzleTimer -= dt;
@@ -597,10 +821,11 @@ public class GameState {
         // Update player OR driving vehicle!
         if (drivingVehicle != null) {
             updateDrivingVehicle(dt);
-        } else {
+        } else if (airPhase == AIR_NONE) {
             updatePlayerOnFoot(dt);
             if (fireHeld) tryFirePlayerWeapon();
         }
+        lastShotTimer += dt;
 
         // Check nearest vehicle for contextual DRIVE button
         nearbyVehicle = null;
@@ -628,87 +853,162 @@ public class GameState {
         return posY + 1.56f - crouchBlend * 0.48f;
     }
 
+    // ---------------------------------------------------------------- v6 BGMI-style locomotion state
+    public float bodyYaw = 3.14f;                // character facing (turns toward run direction in TPP)
+    public boolean proning = false;
+    public float proneBlend = 0f;                // 0..1 smooth prone
+    public float moveInputMag = 0f;              // 0..1 analog stick deflection after curve
+    public float slopeFactor = 1f;
+    public boolean swimming = false;
+    public float fallPeakY = 0f;                 // for fall damage
+    public static final float SPD_WALK = 1.75f, SPD_JOG = 4.75f, SPD_SPRINT = 6.30f;
+    public static final float SPD_CROUCH = 3.05f, SPD_PRONE = 1.15f, SPD_ADS = 2.55f, SPD_SWIM = 2.6f;
+
     private void updatePlayerOnFoot(float dt) {
         float jx = moveJoyX;
         float jy = moveJoyY;
-        if (sprintLocked && Math.abs(jy) < 0.25f && Math.abs(jx) < 0.25f) {
-            jy = 1.0f; // Free Fire hands-free Auto-Sprint forward!
+        if (sprintLocked && Math.abs(jy) < 0.25f && Math.abs(jx) < 0.25f) jy = 1.0f; // sprint-lock (BGMI)
+        if (sprintLocked && jy < -0.35f) sprintLocked = false;
+
+        float rawMag = (float) Math.sqrt(jx * jx + jy * jy);
+        // BGMI-like response: small dead zone, then a smooth curve - half stick = walk, full stick = jog
+        float mag = rawMag < 0.08f ? 0f : Math.min(1f, (rawMag - 0.08f) / 0.86f);
+        mag = mag * mag * (3f - 2f * mag) * 0.35f + mag * 0.65f;
+        moveInputMag = mag;
+
+        boolean aiming = scoped || fireHeld || muzzleTimer > 0f;
+        swimming = inWater(posX, posZ) && posY <= SWIM_Y + 0.2f;
+        if (swimming) { crouching = false; proning = false; }
+        isSprinting = !crouching && !proning && !aiming && !swimming
+                && (sprintLocked || (jy > 0.70f && rawMag > 0.92f && Math.abs(jx) < 0.55f));
+
+        float topSpeed;
+        if (swimming) topSpeed = SPD_SWIM;
+        else if (proning) topSpeed = SPD_PRONE;
+        else if (crouching) topSpeed = SPD_CROUCH;
+        else if (scoped) topSpeed = SPD_ADS;
+        else if (isSprinting) topSpeed = SPD_SPRINT;
+        else topSpeed = mag < 0.55f ? SPD_WALK + (SPD_JOG - SPD_WALK) * (mag / 0.55f) * 0.35f : SPD_JOG;
+
+        // Uphill slows, downhill speeds up a touch (terrain only)
+        slopeFactor = 1f;
+        if (map.terrain != null && onGround && rawMag > 0.05f) {
+            float hx = map.terrain.height(posX + velX * 0.12f, posZ + velZ * 0.12f) - map.terrain.height(posX, posZ);
+            float sp = Math.max(0.2f, (float) Math.sqrt(velX * velX + velZ * velZ) * 0.12f);
+            float grade = hx / sp;
+            slopeFactor = clamp(1f - grade * 0.55f, 0.62f, 1.08f);
         }
+        topSpeed *= slopeFactor;
 
-        float mag = (float) Math.sqrt(jx * jx + jy * jy);
-        isSprinting = (!crouching && !scoped && !fireHeld) && (sprintLocked || (jy > 0.65f && mag > 0.82f));
-
-        float topSpeed = crouching ? 2.75f : (scoped ? 2.65f : (isSprinting ? 6.35f : 4.45f));
         float fx = (float) Math.sin(yaw), fz = (float) Math.cos(yaw);
         float rx = (float) Math.cos(yaw), rz = -(float) Math.sin(yaw);
-
         float wishVx = 0f, wishVz = 0f;
-        if (mag > 0.04f) {
-            float scale = Math.min(1f, mag) / mag;
-            wishVx = (fx * jy + rx * jx) * scale * topSpeed;
-            wishVz = (fz * jy + rz * jx) * scale * topSpeed;
+        if (rawMag > 0.08f) {
+            float nx0 = jx / rawMag, ny0 = jy / rawMag;
+            wishVx = (fx * ny0 + rx * nx0) * mag * topSpeed;
+            wishVz = (fz * ny0 + rz * nx0) * mag * topSpeed;
+            if (mag > 0f && mag * topSpeed < SPD_WALK * 0.6f && !proning) {
+                float k = (SPD_WALK * 0.6f) / Math.max(0.01f, mag * topSpeed);
+                wishVx *= k; wishVz *= k;
+            }
         }
 
-        // Smooth acceleration & ground grip (feels ultra-fluid like Free Fire!)
-        float accel = onGround ? 14.5f : 6.0f;
+        // Responsive ramp-up (~0.18 s), firmer braking, light air control
+        float wishSp = (float) Math.sqrt(wishVx * wishVx + wishVz * wishVz);
+        float curSp = (float) Math.sqrt(velX * velX + velZ * velZ);
+        float accel = !onGround && !swimming ? 2.2f : (wishSp > curSp ? 11.5f : 16.0f);
         velX += (wishVx - velX) * Math.min(1f, dt * accel);
         velZ += (wishVz - velZ) * Math.min(1f, dt * accel);
 
+        // Body yaw: in TPP free-run the character turns to face the run direction; aiming/FPP = strafe with camera
         float horizSpeed = (float) Math.sqrt(velX * velX + velZ * velZ);
+        float targetBody = yaw;
+        boolean freeRun = tppBlend > 0.5f && !aiming && !proning && horizSpeed > 0.6f && rawMag > 0.08f;
+        if (freeRun) targetBody = (float) Math.atan2(velX, velZ);
+        float turnRate = freeRun ? 10.5f : 16f;
+        bodyYaw += wrapAngle(targetBody - bodyYaw) * Math.min(1f, dt * turnRate);
+
         float targetSpeedBlend = clamp(horizSpeed / 6.0f, 0f, 1.15f);
-        playerSpeedBlend += (targetSpeedBlend - playerSpeedBlend) * Math.min(1f, dt * 10f);
-        playerLean += (clamp(-jx * 0.10f, -0.12f, 0.12f) - playerLean) * Math.min(1f, dt * 8f);
-        if (horizSpeed > 0.15f && onGround) {
-            playerAnimPhase += dt * (4.8f + horizSpeed * 1.45f);
+        playerSpeedBlend += (targetSpeedBlend - playerSpeedBlend) * Math.min(1f, dt * 9f);
+        float leanTarget = freeRun ? clamp(wrapAngle(targetBody - bodyYaw) * 0.18f, -0.14f, 0.14f) : clamp(-jx * 0.08f, -0.10f, 0.10f);
+        playerLean += (leanTarget - playerLean) * Math.min(1f, dt * 7f);
+        if (horizSpeed > 0.15f && (onGround || swimming)) {
+            float cadence = proning ? 2.6f + horizSpeed * 2.2f : 4.8f + horizSpeed * 1.45f;
+            playerAnimPhase += dt * cadence;
             walkBobPhase += dt * (5.5f + horizSpeed * 1.1f);
             walkBobAmp = Math.min(1f, walkBobAmp + dt * 6f);
         } else {
             walkBobAmp = Math.max(0f, walkBobAmp - dt * 7f);
         }
 
-        // Horizontal slide-collision against 3D walls, props, vehicles & Gloo Walls
-        float radius = 0.34f;
-        float charH = crouching ? 1.12f : 1.68f;
-        float nx = posX + velX * dt;
-        if (!collides3D(nx, posY, posZ, radius, charH, null)) {
-            posX = nx;
-        } else {
-            velX = 0f;
-        }
-        float nz = posZ + velZ * dt;
-        if (!collides3D(posX, posY, nz, radius, charH, null)) {
-            posZ = nz;
-        } else {
-            velZ = 0f;
-        }
+        float prTarget = proning ? 1f : 0f;
+        proneBlend += (prTarget - proneBlend) * Math.min(1f, dt * 6f);
 
-        // Vertical Gravity + Smooth Stair / 2nd-Floor / Rooftop / Gloo-Wall Support!
+        // Horizontal slide-collision (with slide-along on the free axis)
+        float radius = proning ? 0.30f : 0.34f;
+        float charH = proning ? 0.55f : (crouching ? 1.12f : 1.68f);
+        float nx = posX + velX * dt;
+        if (!collides3D(nx, posY, posZ, radius, charH, null)) posX = nx;
+        else velX *= -0.05f;
+        float nz = posZ + velZ * dt;
+        if (!collides3D(posX, posY, nz, radius, charH, null)) posZ = nz;
+        else velZ *= -0.05f;
+
+        // Vertical
+        if (swimming) {
+            velY = 0f;
+            posY += (SWIM_Y - posY) * Math.min(1f, dt * 6f);
+            onGround = false;
+            coyoteTimer = 0f;
+            fallPeakY = posY;
+            return;
+        }
         velY -= 15.8f * dt;
         float nextY = posY + velY * dt;
-
-        // Check head bump against underside of 2nd-floor slabs!
-        if (velY > 0f && hitsCeilingSlab(posX, nextY + charH, posZ)) {
-            velY = 0f;
-            nextY = posY;
-        }
+        if (velY > 0f && hitsCeilingSlab(posX, nextY + charH, posZ)) { velY = 0f; nextY = posY; }
+        if (!onGround) fallPeakY = Math.max(fallPeakY, posY);
 
         float supportY = computeSupportY(posX, posY, posZ, true);
-        if (nextY <= supportY + 0.04f && velY <= 0.6f) {
-            // Step smoothly up stairs/curbs if support rose by <= 0.62m!
-            if (supportY - posY <= 0.68f) {
-                posY = supportY;
-                velY = 0f;
-                onGround = true;
-                coyoteTimer = 0.12f;
-            } else {
-                posY = nextY;
-                onGround = false;
-            }
+        // Ground snapping: stick to slopes while walking downhill instead of hopping
+        float snap = onGround && velY <= 0.01f ? 0.45f : 0.04f;
+        if (nextY <= supportY + snap && velY <= 0.6f && supportY - posY <= 0.68f) {
+            boolean wasAir = !onGround;
+            posY = supportY;
+            if (wasAir) onLanded(fallPeakY - posY);
+            velY = 0f;
+            onGround = true;
+            coyoteTimer = 0.12f;
+            fallPeakY = posY;
         } else {
-            posY = Math.max(0f, nextY);
-            onGround = (posY <= 0.001f && supportY <= 0.001f);
-            if (onGround) { velY = 0f; coyoteTimer = 0.12f; }
-            else if (coyoteTimer > 0f) coyoteTimer -= dt;
+            posY = nextY;
+            if (posY < supportY - 0.05f && supportY - posY < 0.9f) { posY = supportY; velY = Math.max(0f, velY); }
+            onGround = false;
+            if (coyoteTimer > 0f) coyoteTimer -= dt;
+        }
+    }
+
+    /** Landing: fall damage beyond ~6 m like BGMI, camera dip + dust. */
+    private void onLanded(float fallH) {
+        if (fallH > 1.2f) {
+            screenShake = Math.max(screenShake, Math.min(0.5f, fallH * 0.05f));
+            if (sound != null) sound.playLand();
+        }
+        if (fallH > 6.5f && airPhase == AIR_NONE) {
+            int dmg = (int) ((fallH - 6.5f) * 9f);
+            if (dmg > 0) applyEnvironmentDamage(dmg, "FALL");
+        }
+    }
+
+    public static final int AIR_NONE = 0, AIR_PLANE = 1, AIR_FREEFALL = 2, AIR_CHUTE = 3;
+    public int airPhase = AIR_NONE;
+
+    /** Damage that ignores armour (fall, zone, explosion). */
+    public void applyEnvironmentDamage(int dmg, String src) {
+        hp -= dmg;
+        hurtFlashTimer = 0.35f;
+        if (hp <= 0) {
+            hp = 0;
+            onPlayerKilled(src);
         }
     }
 
@@ -747,11 +1047,24 @@ public class GameState {
         } else {
             v.speed *= -0.25f;
         }
-        v.y = 0f;
+        float gyv = groundY(v.x, v.z);
+        v.y += (gyv - v.y) * Math.min(1f, dt * 12f);
+        if (map.terrain != null) {
+            float fx2 = (float) Math.sin(v.yaw) * 1.4f, fz2 = (float) Math.cos(v.yaw) * 1.4f;
+            float rx2 = (float) Math.cos(v.yaw) * 0.9f, rz2 = -(float) Math.sin(v.yaw) * 0.9f;
+            float tp = (float) Math.atan2(groundY(v.x + fx2, v.z + fz2) - groundY(v.x - fx2, v.z - fz2), 2.8f);
+            float tr = (float) Math.atan2(groundY(v.x + rx2, v.z + rz2) - groundY(v.x - rx2, v.z - rz2), 1.8f);
+            v.pitch += (tp - v.pitch) * Math.min(1f, dt * 8f);
+            v.roll += (tr - v.roll) * Math.min(1f, dt * 8f);
+            // slope drag / downhill boost
+            v.speed -= (float) Math.sin(v.pitch) * 6f * dt * Math.signum(v.speed == 0f ? 1f : v.speed);
+            if (inWater(v.x, v.z)) v.speed *= (float) Math.exp(-3f * dt);
+        }
 
         // Keep player seated in driver seat & gently align camera behind vehicle!
         posX = v.x;
         posY = v.y + 0.45f;
+        bodyYaw = v.yaw;
         posZ = v.z;
         if (Math.abs(v.speed) > 1.2f) {
             float dYaw = wrapAngle(v.yaw - yaw);
@@ -774,10 +1087,28 @@ public class GameState {
     }
 
     // ================================================================ 3D COLLISION & MULTI-FLOOR SUPPORT
+    // v6 broadphase scratch (GameState lock held by every caller)
+    private final int[] qWall = new int[512], qSlab = new int[256], qStair = new int[64], qProp = new int[128];
+
+    /** Ground height: terrain on the island (water surface acts as a swim floor), y=0 on arena maps. */
+    public float groundY(float x, float z) {
+        if (map.terrain == null) return 0f;
+        return Math.max(map.terrain.height(x, z), SWIM_Y);
+    }
+    public static final float SWIM_Y = -1.15f;
+
+    public boolean inWater(float x, float z) {
+        return map.terrain != null && map.terrain.height(x, z) < SWIM_Y + 0.05f;
+    }
+
     public float computeSupportY(float x, float curY, float z, boolean allowGlooTop) {
-        float bestY = 0f;
+        float bestY = groundY(x, z);
+        SpatialGrid g = map.grid;
+        int nSt = g != null ? g.query(SpatialGrid.CAT_STAIR, x - 0.3f, z - 0.3f, x + 0.3f, z + 0.3f, qStair) : map.stairs.size();
+        int nSl = g != null ? g.query(SpatialGrid.CAT_SLAB, x, z, x, z, qSlab) : map.slabs.size();
         // 1. Climbable 3D Staircases!
-        for (int i = 0; i < map.stairs.size(); i++) {
+        for (int q = 0; q < nSt; q++) {
+            int i = g != null ? qStair[q] : q;
             Level.StairRamp st = map.stairs.get(i);
             if (x >= st.x0 - 0.15f && x <= st.x1 + 0.15f && z >= st.z0 - 0.20f && z <= st.z1 + 0.20f) {
                 float ry = st.heightAt(x, z);
@@ -787,8 +1118,8 @@ public class GameState {
             }
         }
         // 2. 2nd-Floor Decks, Balconies & Walkable Rooftops!
-        for (int i = 0; i < map.slabs.size(); i++) {
-            Level.FloorSlab sl = map.slabs.get(i);
+        for (int q = 0; q < nSl; q++) {
+            Level.FloorSlab sl = map.slabs.get(g != null ? qSlab[q] : q);
             if (x >= sl.x0 && x <= sl.x1 && z >= sl.z0 && z <= sl.z1) {
                 if (curY >= sl.yTop - 0.62f && sl.yTop > bestY) {
                     bestY = sl.yTop;
@@ -799,8 +1130,8 @@ public class GameState {
         if (allowGlooTop) {
             for (int i = 0; i < glooWalls.size(); i++) {
                 GlooWall gw = glooWalls.get(i);
-                if (pointInGlooFootprint(x, z, gw, 0.32f) && curY >= gw.y + 1.38f) {
-                    bestY = Math.max(bestY, gw.y + 2.00f);
+                if (gw.deployScale > 0.95f && pointInGlooFootprint(x, z, gw, 0.10f) && curY >= gw.y + SHIELD_H - 0.62f) {
+                    bestY = Math.max(bestY, gw.y + SHIELD_H);
                 }
             }
         }
@@ -808,8 +1139,10 @@ public class GameState {
     }
 
     private boolean hitsCeilingSlab(float x, float headY, float z) {
-        for (int i = 0; i < map.slabs.size(); i++) {
-            Level.FloorSlab sl = map.slabs.get(i);
+        SpatialGrid g = map.grid;
+        int n = g != null ? g.query(SpatialGrid.CAT_SLAB, x, z, x, z, qSlab) : map.slabs.size();
+        for (int q = 0; q < n; q++) {
+            Level.FloorSlab sl = map.slabs.get(g != null ? qSlab[q] : q);
             if (x >= sl.x0 && x <= sl.x1 && z >= sl.z0 && z <= sl.z1) {
                 float bot = sl.yTop - sl.thickness;
                 if (headY > bot && headY < sl.yTop + 0.15f) return true;
@@ -825,28 +1158,33 @@ public class GameState {
         float yFoot = y + 0.42f; // allow stepping onto low sills/stairs <= 0.42m
         float yHead = y + h;
 
+        SpatialGrid g = map.grid;
         // 1. Building WallBoxes (respects real doorways & upper/lower floors!)
-        for (int i = 0; i < map.walls.size(); i++) {
-            Level.WallBox wb = map.walls.get(i);
+        int nW = g != null ? g.query(SpatialGrid.CAT_WALL, x - r, z - r, x + r, z + r, qWall) : map.walls.size();
+        for (int q = 0; q < nW; q++) {
+            Level.WallBox wb = map.walls.get(g != null ? qWall[q] : q);
             if (yHead <= wb.y0 + 0.05f || yFoot >= wb.y1 - 0.05f) continue;
             if (x + r > wb.x0 && x - r < wb.x1 && z + r > wb.z0 && z - r < wb.z1) {
                 return true;
             }
         }
-        // 2. Outdoor Trees, Boulders, Crates & Barrels (on ground floor)
-        if (y < 1.8f) {
-            for (int i = 0; i < map.props.size(); i++) {
-                Level.EnvProp pr = map.props.get(i);
+        // 2. Outdoor Trees, Boulders, Crates & Barrels (near their base)
+        float gy = groundY(x, z);
+        if (y < gy + 1.8f) {
+            int nP = g != null ? g.query(SpatialGrid.CAT_PROP, x - r, z - r, x + r, z + r, qProp) : map.props.size();
+            for (int q = 0; q < nP; q++) {
+                Level.EnvProp pr = map.props.get(g != null ? qProp[q] : q);
+                if (y > pr.y + 2.2f) continue;
                 float dx = x - pr.x, dz = z - pr.z;
                 float rr = r + pr.radius;
                 if (dx * dx + dz * dz < rr * rr) return true;
             }
         }
         // 3. Parked Vehicles (solid cover!)
-        if (y < 1.6f) {
+        {
             for (int i = 0; i < vehicles.size(); i++) {
                 Vehicle v = vehicles.get(i);
-                if (v == drivingVehicle) continue;
+                if (v == drivingVehicle || y > v.y + 1.6f || yHead < v.y) continue;
                 float dx = x - v.x, dz = z - v.z;
                 if (dx * dx + dz * dz < (r + 1.05f) * (r + 1.05f)) return true;
             }
@@ -854,11 +1192,11 @@ public class GameState {
         // 4. Active Gloo Wall Shields (unless standing ON TOP of the Gloo Wall!)
         for (int i = 0; i < glooWalls.size(); i++) {
             GlooWall gw = glooWalls.get(i);
-            if (y >= gw.y + 1.85f || yHead <= gw.y) continue;
+            if (y >= gw.y + SHIELD_H * gw.deployScale - 0.1f || yHead <= gw.y) continue;
             if (pointInGlooFootprint(x, z, gw, r)) return true;
         }
-        // 5. Prevent enemy stacking
-        if (self != null) {
+        // 5. Prevent enemy stacking (local bots only - 100-player matches use the BR director's buckets)
+        if (self != null && enemies.size() <= 40) {
             for (int i = 0; i < enemies.size(); i++) {
                 Enemy o = enemies.get(i);
                 if (o == self || !o.alive || Math.abs(o.y - y) > 1.2f) continue;
@@ -872,13 +1210,17 @@ public class GameState {
     private boolean collidesVehicle(float x, float z, float r) {
         float S = map.worldSize;
         if (x < 1.6f || z < 1.6f || x > S - 1.6f || z > S - 1.6f) return true;
-        for (int i = 0; i < map.walls.size(); i++) {
-            Level.WallBox wb = map.walls.get(i);
-            if (wb.y1 < 0.3f || wb.y0 > 2.0f) continue;
+        SpatialGrid g = map.grid;
+        float gy = groundY(x, z);
+        int nW = g != null ? g.query(SpatialGrid.CAT_WALL, x - r, z - r, x + r, z + r, qWall) : map.walls.size();
+        for (int q = 0; q < nW; q++) {
+            Level.WallBox wb = map.walls.get(g != null ? qWall[q] : q);
+            if (wb.y1 < gy + 0.3f || wb.y0 > gy + 2.0f) continue;
             if (x + r > wb.x0 && x - r < wb.x1 && z + r > wb.z0 && z - r < wb.z1) return true;
         }
-        for (int i = 0; i < map.props.size(); i++) {
-            Level.EnvProp pr = map.props.get(i);
+        int nP = g != null ? g.query(SpatialGrid.CAT_PROP, x - r, z - r, x + r, z + r, qProp) : map.props.size();
+        for (int q = 0; q < nP; q++) {
+            Level.EnvProp pr = map.props.get(g != null ? qProp[q] : q);
             float dx = x - pr.x, dz = z - pr.z;
             if (dx * dx + dz * dz < (r + pr.radius) * (r + pr.radius)) return true;
         }
@@ -888,12 +1230,14 @@ public class GameState {
         return false;
     }
 
+    public static final float SHIELD_HW = 1.5f, SHIELD_HT = 0.375f, SHIELD_H = 2.25f;
+
     private boolean pointInGlooFootprint(float x, float z, GlooWall gw, float pad) {
         float dx = x - gw.x, dz = z - gw.z;
         float c = (float) Math.cos(-gw.yaw), s = (float) Math.sin(-gw.yaw);
         float lx = dx * c - dz * s;
         float lz = dx * s + dz * c;
-        return Math.abs(lx) < (1.28f + pad) && Math.abs(lz + 0.18f) < (0.28f + pad);
+        return Math.abs(lx) < (SHIELD_HW + pad) && Math.abs(lz) < (SHIELD_HT + pad);
     }
 
     // ================================================================ 3D RAYCASTING & WEAPON COMBAT
@@ -901,19 +1245,27 @@ public class GameState {
     public float raycastWorld3D(float ox, float oy, float oz, float dx, float dy, float dz, float maxDist, GlooWall[] hitGlooOut) {
         float bestT = maxDist;
 
-        for (int i = 0; i < map.walls.size(); i++) {
-            Level.WallBox wb = map.walls.get(i);
-            float t = rayAABB(ox, oy, oz, dx, dy, dz, wb.x0, wb.y0, wb.z0, wb.x1, wb.y1, wb.z1, bestT);
-            if (t >= 0f && t < bestT) bestT = t;
-        }
-        for (int i = 0; i < map.slabs.size(); i++) {
-            Level.FloorSlab sl = map.slabs.get(i);
-            float t = rayAABB(ox, oy, oz, dx, dy, dz, sl.x0, sl.yTop - sl.thickness, sl.z0, sl.x1, sl.yTop, sl.z1, bestT);
-            if (t >= 0f && t < bestT) bestT = t;
-        }
-        if (dy < -1e-4f) {
-            float tg = -oy / dy;
-            if (tg > 0f && tg < bestT) bestT = tg;
+        if (map.grid != null) {
+            bestT = raycastGrid(ox, oy, oz, dx, dy, dz, bestT);
+            if (map.terrain != null) {
+                float tt = map.terrain.raycast(ox, oy, oz, dx, dy, dz, bestT);
+                if (tt >= 0f && tt < bestT) bestT = tt;
+            }
+        } else {
+            for (int i = 0; i < map.walls.size(); i++) {
+                Level.WallBox wb = map.walls.get(i);
+                float t = rayAABB(ox, oy, oz, dx, dy, dz, wb.x0, wb.y0, wb.z0, wb.x1, wb.y1, wb.z1, bestT);
+                if (t >= 0f && t < bestT) bestT = t;
+            }
+            for (int i = 0; i < map.slabs.size(); i++) {
+                Level.FloorSlab sl = map.slabs.get(i);
+                float t = rayAABB(ox, oy, oz, dx, dy, dz, sl.x0, sl.yTop - sl.thickness, sl.z0, sl.x1, sl.yTop, sl.z1, bestT);
+                if (t >= 0f && t < bestT) bestT = t;
+            }
+            if (dy < -1e-4f) {
+                float tg = -oy / dy;
+                if (tg > 0f && tg < bestT) bestT = tg;
+            }
         }
         // Check Gloo Wall Shield ray block!
         for (int i = 0; i < glooWalls.size(); i++) {
@@ -922,13 +1274,53 @@ public class GameState {
             float c = (float) Math.cos(-gw.yaw), s = (float) Math.sin(-gw.yaw);
             float lox = tx * c - tz * s, loz = tx * s + tz * c;
             float ldx = dx * c - dz * s, ldz = dx * s + dz * c;
-            float t = rayAABB(lox, oy, loz, ldx, dy, ldz, -1.32f, gw.y, -0.45f, 1.32f, gw.y + 2.02f, 0.12f, bestT);
+            float t = rayAABB(lox, oy, loz, ldx, dy, ldz, -SHIELD_HW, gw.y - 0.2f, -SHIELD_HT, SHIELD_HW, gw.y + SHIELD_H * gw.deployScale, SHIELD_HT, bestT);
             if (t >= 0f && t < bestT) {
                 bestT = t;
                 if (hitGlooOut != null) hitGlooOut[0] = gw;
             }
         }
         return bestT;
+    }
+
+    /** 2D DDA through the broadphase grid; tests walls, slabs and tree trunks cell by cell, early-out on hit. */
+    private float raycastGrid(float ox, float oy, float oz, float dx, float dy, float dz, float maxT) {
+        SpatialGrid g = map.grid;
+        float cs = g.cell;
+        int cx = (int) Math.floor(ox / cs), cz = (int) Math.floor(oz / cs);
+        int stepX = dx > 0 ? 1 : -1, stepZ = dz > 0 ? 1 : -1;
+        float tDX = Math.abs(dx) > 1e-6f ? Math.abs(cs / dx) : 1e30f;
+        float tDZ = Math.abs(dz) > 1e-6f ? Math.abs(cs / dz) : 1e30f;
+        float tMX = Math.abs(dx) > 1e-6f ? ((dx > 0 ? (cx + 1) * cs - ox : ox - cx * cs) / Math.abs(dx)) : 1e30f;
+        float tMZ = Math.abs(dz) > 1e-6f ? ((dz > 0 ? (cz + 1) * cs - oz : oz - cz * cs) / Math.abs(dz)) : 1e30f;
+        int sW = g.beginStamp(SpatialGrid.CAT_WALL), sS = g.beginStamp(SpatialGrid.CAT_SLAB), sP = g.beginStamp(SpatialGrid.CAT_PROP);
+        float best = maxT, tCell = 0f;
+        for (int guard = 0; guard < 2048 && tCell <= best; guard++) {
+            int n = g.cellItems(SpatialGrid.CAT_WALL, cx, cz, sW, qWall);
+            for (int q = 0; q < n; q++) {
+                Level.WallBox wb = map.walls.get(qWall[q]);
+                float t = rayAABB(ox, oy, oz, dx, dy, dz, wb.x0, wb.y0, wb.z0, wb.x1, wb.y1, wb.z1, best);
+                if (t >= 0f && t < best) best = t;
+            }
+            n = g.cellItems(SpatialGrid.CAT_SLAB, cx, cz, sS, qSlab);
+            for (int q = 0; q < n; q++) {
+                Level.FloorSlab sl = map.slabs.get(qSlab[q]);
+                float t = rayAABB(ox, oy, oz, dx, dy, dz, sl.x0, sl.yTop - sl.thickness, sl.z0, sl.x1, sl.yTop, sl.z1, best);
+                if (t >= 0f && t < best) best = t;
+            }
+            n = g.cellItems(SpatialGrid.CAT_PROP, cx, cz, sP, qProp);
+            for (int q = 0; q < n; q++) {
+                Level.EnvProp pr = map.props.get(qProp[q]);
+                float rr = pr.radius * (pr.type == 0 ? 0.8f : 1f);
+                float hTop = pr.type == 0 ? pr.y + 5.5f * pr.scale : pr.y + rr * 1.3f;
+                float t = rayAABB(ox, oy, oz, dx, dy, dz, pr.x - rr, pr.y - 1f, pr.z - rr, pr.x + rr, hTop, pr.z + rr, best);
+                if (t >= 0f && t < best) best = t;
+            }
+            if (tMX < tMZ) { tCell = tMX; tMX += tDX; cx += stepX; }
+            else { tCell = tMZ; tMZ += tDZ; cz += stepZ; }
+            if (cx < -1 || cz < -1 || cx > g.n || cz > g.n) break;
+        }
+        return best;
     }
 
     private float rayAABB(float ox, float oy, float oz, float dx, float dy, float dz,
@@ -973,6 +1365,7 @@ public class GameState {
     }
 
     private void tryFirePlayerWeapon() {
+        if (fireTimer <= 0f && !reloading && magAmmo[currentWeapon] > 0) lastShotTimer = 0f;
         if (fireTimer > 0f || reloading) return;
         int w = currentWeapon;
         if (magAmmo[w] <= 0) {
@@ -985,7 +1378,8 @@ public class GameState {
         muzzleTimer = 0.065f;
         weaponRecoil = (w == W_AWM) ? 1.0f : (w == W_SHOTGUN ? 0.85f : 0.42f);
         screenShake = Math.min(0.45f, screenShake + (w == W_AWM ? 0.22f : (w == W_SHOTGUN ? 0.16f : 0.05f)));
-        sound.playWeapon(w);
+        sound.playGunshot(w);
+        lastShotTimer = 0f;
 
         int pellets = (w == W_SHOTGUN) ? 8 : 1;
         float spread = (scoped ? SPREAD_ADS[w] : SPREAD_HIP[w]) * (1f - crouchBlend * 0.32f);
@@ -1012,7 +1406,7 @@ public class GameState {
 
             for (int i = 0; i < enemies.size(); i++) {
                 Enemy e = enemies.get(i);
-                if (!e.alive) continue;
+                if (!e.alive || e.friendly) continue;
                 float ex = e.x - posX, ez = e.z - posZ;
                 float tProj = ex * dx + (e.visualY + 0.9f - eyeY) * dy + ez * dz;
                 if (tProj < 0.25f || tProj >= bestT) continue;
@@ -1073,7 +1467,15 @@ public class GameState {
     }
 
     private void damageEnemy(Enemy e, float dmg, boolean headshot, String src) {
-        if (!e.alive) return;
+        if (!e.alive || e.friendly) return;
+        damageDealt += Math.round(Math.min(dmg, Math.max(0f, e.hp)));
+        if (e.remote || e.netBot) {
+            // owner applies the damage; we only show feedback
+            lan.sendHit(e, dmg, headshot);
+            e.hurtFlash = 0.15f;
+            if (dmgPopups.size() < 24) dmgPopups.add(new float[]{e.x, e.visualY + (headshot ? 1.95f : 1.55f), e.z, Math.round(dmg), 0.9f, headshot ? 1f : 0f});
+            return;
+        }
         e.hp -= dmg;
         e.hurtFlash = 0.15f;
         if (dmgPopups.size() < 24) {
@@ -1106,14 +1508,20 @@ public class GameState {
             showKillFeed((headshot ? "HEADSHOT!  " : "KNOCKED  ") + src + "  (+" + pts + ")");
             spawnBurst(e.x, e.visualY + 1.0f, e.z, 14, 1.0f, 0.55f, 0.20f);
 
-            if (gameMode == Level.MODE_CLASSIC_BR) {
-                brAlive = Math.max(1, brAlive - 1);
-                if (brAlive <= 1) {
-                    triggerBooyah();
-                }
+            if (gameMode == Level.MODE_CLASSIC_BR && br != null) {
+                br.killBot(e, null, src);
+                br.feed.get(0).text = "YOU  [" + WEAPON_NAMES[currentWeapon] + (headshot ? " \u2022 HS" : "") + "]  " + e.name;
+                br.feed.get(0).player = true;
+                e.deathTimer = 0.80f;
+            } else if (gameMode == Level.MODE_TRAINING) {
+                e.deathTimer = 2.5f;
+            }
+            if (lanMatch) lan.sendKill(playerName, e.name, WEAPON_NAMES[currentWeapon], lan.myTeam, false);
+            if (lanMatch && gameMode == Level.MODE_CLASH_TDM) {
+                toSpawnInWave++;
             } else if (gameMode == Level.MODE_CLASH_TDM) {
                 if (kills >= tdmTargetKills) {
-                    triggerBooyah();
+                    triggerBravoWin();
                 } else {
                     toSpawnInWave++; // respawn enemy fighter to keep 4v4 action continuous!
                 }
@@ -1121,7 +1529,9 @@ public class GameState {
         }
     }
 
-    private void triggerBooyah() {
+    public void triggerBravoWin() {
+        if (screen != SCREEN_PLAYING) return;
+        finalRank = 1;
         screen = SCREEN_VICTORY;
         fireHeld = false;
         moveJoyX = 0f; moveJoyY = 0f;
@@ -1130,11 +1540,13 @@ public class GameState {
             highScore = score;
             prefs.edit().putInt("high_score", highScore).apply();
         }
-        sound.playBooyah();
+        sound.playVictory();
     }
 
     // ================================================================ MODE LOGIC, SAFE ZONE & AI
     private void updateModeAndSpawning(float dt) {
+        if (br != null) { br.update(dt); return; }
+        if (lanMatch && !lan.isHost) return;          // bots come from the host
         if (gameMode == Level.MODE_CLASSIC_BR) {
             // Smoothly shrink the Battle Royale Blue Safe Zone!
             if (zoneRadius > zoneTargetRadius) {
@@ -1169,6 +1581,20 @@ public class GameState {
                 toSpawnInWave--;
                 spawnCooldown = (gameMode == Level.MODE_CLASH_TDM) ? 1.1f : 0.65f;
             }
+        } else if (gameMode == Level.MODE_TRAINING) {
+            if (enemies.size() < map.spawns.size()) {
+                for (int i = 0; i < map.spawns.size(); i++) {
+                    float[] sp = map.spawns.get(i);
+                    boolean taken = false;
+                    for (int k = 0; k < enemies.size(); k++) {
+                        Enemy o = enemies.get(k);
+                        if (Math.abs(o.x - sp[0]) < 0.5f && Math.abs(o.z - sp[2]) < 0.5f) { taken = true; break; }
+                    }
+                    if (!taken) spawnDummy(sp);
+                }
+            }
+            for (int w = 0; w < 5; w++) if (owned[w]) reserveAmmo[w] = 999;
+            hp = Math.min(maxHp, hp + 1);
         } else if (gameMode == Level.MODE_SURVIVAL && countAliveEnemies() == 0) {
             hp = Math.min(maxHp, hp + 25);
             glooCount = Math.min(9, glooCount + 1);
@@ -1182,7 +1608,27 @@ public class GameState {
         return c;
     }
 
+    private void spawnDummy(float[] sp) {
+        Enemy e = new Enemy();
+        e.dummy = true;
+        e.name = "TARGET";
+        e.x = sp[0]; e.y = sp[1]; e.z = sp[2]; e.visualY = e.y;
+        e.type = 1; e.weaponType = W_SCAR;
+        e.maxHp = 200f; e.hp = e.maxHp;
+        e.yaw = (float) Math.PI;
+        e.engaged = false;
+        enemies.add(e);
+    }
+
     private void spawnEnemy() {
+        spawnEnemyInner();
+        if (!enemies.isEmpty()) {
+            Enemy ne = enemies.get(enemies.size() - 1);
+            if (ne.netId == 0 && !ne.remote) ne.netId = nextBotNetId++;
+        }
+    }
+
+    private void spawnEnemyInner() {
         List<float[]> sps = map.spawns;
         float[] chosen = sps.get(rng.nextInt(sps.size()));
         float bestD2 = -1f;
@@ -1236,16 +1682,54 @@ public class GameState {
                 continue;
             }
 
-            float dx = posX - e.x;
-            float dy = (posY + 1.3f) - (e.y + 1.3f);
-            float dz = posZ - e.z;
+            // ---- LAN puppets: smooth interpolation toward the last network state, no AI
+            if (e.remote || e.netBot) {
+                e.netTimer += dt;
+                float k = Math.min(1f, dt * 12f);
+                float pdx = e.tx - e.x, pdz = e.tz - e.z;
+                if (pdx * pdx + pdz * pdz > 100f) { e.x = e.tx; e.z = e.tz; e.y = e.ty; e.visualY = e.ty; }
+                e.x += pdx * k; e.z += pdz * k; e.y += (e.ty - e.y) * k;
+                e.visualY += (e.y - e.visualY) * Math.min(1f, dt * 14f);
+                e.yaw = wrapAngle(e.yaw + wrapAngle(e.tyaw - e.yaw) * k);
+                e.animPhase += dt * (2.2f + e.speedBlend * 4.3f * 1.65f);
+                if (e.netTimer > (e.remote ? 10f : 3f)) it.remove();
+                continue;
+            }
+            // ---- target = nearest hostile human (me, or a LAN player when hosting)
+            float tgX = posX, tgY = posY, tgZ = posZ, tgEye = getPlayerEyeY();
+            int tgAir = airPhase, tgPeer = -1;
+            boolean meHostile = !lanMatch || e.team != lan.myTeam;
+            float bestD = meHostile && hp > 0 ? (posX - e.x) * (posX - e.x) + (posZ - e.z) * (posZ - e.z) : 1e12f;
+            if (lanMatch && lan.isHost) {
+                for (int q = 0; q < lan.peers.size(); q++) {
+                    LanSession.Peer pr = lan.peers.get(q);
+                    if (!pr.alive || pr.team == e.team) continue;
+                    float d2 = (pr.x - e.x) * (pr.x - e.x) + (pr.z - e.z) * (pr.z - e.z);
+                    if (d2 < bestD) {
+                        bestD = d2; tgX = pr.x; tgY = pr.y; tgZ = pr.z; tgEye = pr.y + 1.56f - pr.crouch * 0.48f;
+                        tgAir = pr.air; tgPeer = pr.id;
+                    }
+                }
+            }
+            if (bestD >= 1e11f) { e.speedBlend *= 0.9f; continue; }
+            float dx = tgX - e.x;
+            float dy = (tgY + 1.3f) - (e.y + 1.3f);
+            float dz = tgZ - e.z;
             float horizDist = (float) Math.sqrt(dx * dx + dz * dz);
             float dist3D = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (horizDist < 0.001f) horizDist = 0.001f;
 
-            boolean los = dist3D < 44f && hasLineOfSight3D(
+            if (e.dummy) { e.visualY = e.y; continue; }
+            if (e.airPhase != AIR_NONE) continue;              // airborne bots are driven by the BR director
+            boolean bigMap = map.terrain != null;
+            if (bigMap && horizDist > 230f) { if (br != null) br.coarseBot(e, dt); continue; }
+            float sightR = bigMap ? 115f : 44f;
+            boolean los = dist3D < sightR && tgAir == AIR_NONE && hasLineOfSight3D(
                     e.x, e.y + 1.42f - e.crouchBlend * 0.35f, e.z,
-                    posX, getPlayerEyeY() - 0.12f, posZ);
+                    tgX, tgEye - 0.12f, tgZ);
+            if (!bigMap) e.engaged = true;
+            else if (los && (dist3D < 70f || e.hurtFlash > 0f || lastShotTimer < 1.5f)) e.engaged = true;
+            else if (e.lastSeen > 14f) e.engaged = false;
 
             e.strafeTimer -= dt;
             if (e.strafeTimer <= 0f) {
@@ -1260,7 +1744,8 @@ public class GameState {
             e.crouchBlend += ((e.wantCrouch ? 1f : 0f) - e.crouchBlend) * Math.min(1f, dt * 8f);
 
             // Determine tactical goal velocity (smooth strafe, stair navigation, or Safe Zone push!)
-            float goalX = posX, goalZ = posZ;
+            float goalX = tgX, goalZ = tgZ;
+            if (bigMap && !e.engaged) { goalX = e.roamX; goalZ = e.roamZ; }
             if (gameMode == Level.MODE_CLASSIC_BR) {
                 float zdx = e.x - zoneCenterX, zdz = e.z - zoneCenterZ;
                 if (zdx * zdx + zdz * zdz > (zoneRadius * 0.92f) * (zoneRadius * 0.92f)) {
@@ -1269,7 +1754,7 @@ public class GameState {
                 }
             }
             // If player is on a different floor (|dy| > 1.8m) and no LOS, route toward nearest staircase!
-            if (!los && Math.abs(posY - e.y) > 1.8f && !map.stairs.isEmpty()) {
+            if (!bigMap && !los && Math.abs(tgY - e.y) > 1.8f && !map.stairs.isEmpty()) {
                 Level.StairRamp nearSt = null;
                 float bestS = 1e9f;
                 for (int s = 0; s < map.stairs.size(); s++) {
@@ -1293,7 +1778,7 @@ public class GameState {
             float preferredDist = (e.weaponType == W_SHOTGUN) ? 4.5f : (e.type == 0 ? 7.0f : 12.5f);
             float moveSpd = e.baseSpeed * (1f - e.crouchBlend * 0.38f);
 
-            if (los) {
+            if (los && e.engaged) {
                 float px = -dirZ * e.strafeSign, pz = dirX * e.strafeSign;
                 if (horizDist > preferredDist + 2.5f) {
                     wishVx = (dirX * 0.82f + px * 0.42f) * moveSpd;
@@ -1344,15 +1829,17 @@ public class GameState {
             e.animPhase += dt * (2.2f + spd * 1.65f);
 
             // Smooth shortest-angle yaw + vertical aimPitch!
-            float targetYaw = los ? (float) Math.atan2(dx, dz)
+            float targetYaw = (los && e.engaged) ? (float) Math.atan2(dx, dz)
                     : (spd > 0.25f ? (float) Math.atan2(e.vx, e.vz) : (float) Math.atan2(dx, dz));
             e.yaw = wrapAngle(e.yaw + wrapAngle(targetYaw - e.yaw) * Math.min(1f, dt * 9.5f));
             float targetPitch = los ? clamp((float) Math.atan2(dy, horizDist), -0.65f, 0.65f) : 0f;
             e.aimPitch += (targetPitch - e.aimPitch) * Math.min(1f, dt * 8f);
 
-            // Ranged firearm combat (ALL enemies shoot their 2-handed weapons!)
+            // Ranged firearm combat - only once engaged and after a human-like reaction delay
             e.attackCd -= dt;
-            if (los && e.attackCd <= 0f) {
+            if (los) { e.lastSeen = 0f; if (e.reaction > 0f) e.reaction -= dt; }
+            else { e.lastSeen += dt; if (e.lastSeen > 2.5f) e.reaction = 0.55f + rng.nextFloat() * 0.75f; }
+            if (los && e.engaged && e.reaction <= 0f && tgAir == AIR_NONE && e.attackCd <= 0f) {
                 e.attackCd = (e.weaponType == W_MP40) ? (0.55f + rng.nextFloat() * 0.35f)
                            : (e.weaponType == W_SHOTGUN ? (1.05f + rng.nextFloat() * 0.45f)
                            : (0.72f + rng.nextFloat() * 0.40f));
@@ -1374,15 +1861,20 @@ public class GameState {
                     hitGloo[0].hitFlash = 0.14f;
                     tr.x1 = e.x + rdx * hitT; tr.y1 = e.visualY + 1.38f + rdy * hitT; tr.z1 = e.z + rdz * hitT;
                 } else {
-                    tr.x1 = posX + (rng.nextFloat() - 0.5f) * 0.45f;
-                    tr.y1 = getPlayerEyeY() - 0.25f + (rng.nextFloat() - 0.5f) * 0.35f;
-                    tr.z1 = posZ + (rng.nextFloat() - 0.5f) * 0.45f;
+                    tr.x1 = tgX + (rng.nextFloat() - 0.5f) * 0.45f;
+                    tr.y1 = tgEye - 0.25f + (rng.nextFloat() - 0.5f) * 0.35f;
+                    tr.z1 = tgZ + (rng.nextFloat() - 0.5f) * 0.45f;
 
-                    float hitProb = clamp(0.60f - dist3D * 0.012f - (crouching ? 0.14f : 0f)
-                            - (drivingVehicle != null ? 0.20f : 0f), 0.14f, 0.65f);
-                    if (rng.nextFloat() < hitProb) {
-                        int rawDmg = (e.type == 3) ? 14 : (e.weaponType == W_SHOTGUN && dist3D < 8f ? 15 : 9);
-                        applyPlayerDamage(rawDmg, rng.nextInt(100) < 15);
+                    // v6: bots hit far less often and much softer (user request) - movement & cover matter
+                    float pSpeed = (float) Math.sqrt(velX * velX + velZ * velZ);
+                    float hitProb = clamp(0.34f - dist3D * 0.0085f - (crouching ? 0.08f : 0f) - (proning ? 0.14f : 0f)
+                            - (pSpeed > 3.5f ? 0.08f : 0f) - (drivingVehicle != null ? 0.14f : 0f), 0.04f, 0.36f);
+                    if (rng.nextFloat() < hitProb * botAccuracyMul) {
+                        int rawDmg = (e.type == 3) ? 7 : (e.weaponType == W_SHOTGUN && dist3D < 8f ? 8 : 5);
+                        rawDmg = Math.max(1, Math.round(rawDmg * botDamageMul));
+                        boolean hs = rng.nextInt(100) < 8;
+                        if (tgPeer >= 0) lan.sendBotDamage(tgPeer, rawDmg, hs, e.name);
+                        else { lastHitBy = e.name; applyPlayerDamage(rawDmg, hs); }
                     }
                 }
                 tr.maxLife = 0.085f;
@@ -1419,6 +1911,23 @@ public class GameState {
         screenShake = Math.min(0.45f, screenShake + 0.16f);
         sound.playHurt();
 
+        if (hp <= 0 && lanMatch) {
+            String killer = lastHitBy.length() > 0 ? lastHitBy : "Enemy";
+            lan.sendKill(killer, playerName, "", lastHitTeam, true);
+            lastHitTeam = 1;
+            if (gameMode == Level.MODE_CLASH_TDM) {
+                hp = maxHp;
+                posX = map.playerX; posZ = map.playerZ;
+                if (lan.myTeam == 1) { posX = map.worldSize - posX; posZ = map.worldSize - posZ; }
+                posY = groundY(posX, posZ);
+                yaw = map.playerYaw + (lan.myTeam == 1 ? (float) Math.PI : 0f);
+                for (int w = 0; w < 5; w++) if (owned[w]) { magAmmo[w] = MAG_SIZE[w]; reserveAmmo[w] = Math.max(reserveAmmo[w], MAG_SIZE[w] * 3); }
+                showBanner("ELIMINATED BY " + killer + "  \u2022  RESPAWNED");
+            } else {
+                onPlayerKilled(killer);
+            }
+            return;
+        }
         if (hp <= 0) {
             if (gameMode == Level.MODE_CLASH_TDM) {
                 // In Clash TDM, enemy team scores 1 point & player respawns at base!
@@ -1435,23 +1944,190 @@ public class GameState {
                     showBanner("RESPAWNED  \u2022  SCORE " + kills + " - " + tdmEnemyScore);
                 }
             } else {
-                hp = 0;
-                screen = SCREEN_GAMEOVER;
-                fireHeld = false;
-                moveJoyX = 0f; moveJoyY = 0f;
+                onPlayerKilled("ENEMY");
             }
         }
+    }
+
+    public String deathCause = "";
+    public String lastHitBy = "";
+    public int finalRank = 0;
+
+    // ================================================================ v6 LAN hooks (called inside the gs lock)
+    private int lastHitTeam = 1;
+
+    public synchronized void beginLanMatch(LanSession s) {
+        lanMatch = true;
+        gameMode = s.mode == Level.MODE_CLASSIC_BR ? Level.MODE_CLASSIC_BR : Level.MODE_CLASH_TDM;
+        screen = SCREEN_LOBBY;           // allow requestStart
+        requestStart();
+    }
+
+    private Enemy findNet(boolean remote, int id) {
+        for (int i = 0; i < enemies.size(); i++) {
+            Enemy e = enemies.get(i);
+            if (e.netId == id && (remote ? e.remote : !e.remote)) return e;
+        }
+        return null;
+    }
+
+    public void applyRemotePeer(LanSession.Peer p, boolean hostile) {
+        if (screen != SCREEN_PLAYING) return;
+        Enemy e = findNet(true, p.id);
+        if (e == null) {
+            if (!p.alive) return;
+            e = new Enemy();
+            e.remote = true;
+            e.netId = p.id;
+            e.x = e.tx = p.x; e.y = e.ty = e.visualY = p.y; e.z = e.tz = p.z;
+            e.maxHp = 100f;
+            e.type = 1;
+            enemies.add(e);
+        }
+        e.name = p.name;
+        e.team = p.team;
+        e.friendly = !hostile;
+        e.tx = p.x; e.ty = p.y; e.tz = p.z; e.tyaw = p.yaw;
+        e.aimPitch = p.pitch;
+        e.speedBlend = p.speed;
+        e.crouchBlend = p.crouch;
+        e.weaponType = p.weapon;
+        e.hp = p.hp;
+        e.airPhase = p.air == AIR_PLANE ? AIR_PLANE : (p.air == AIR_NONE ? AIR_NONE : p.air);
+        if (p.firing) { e.muzzleFlash = 0.06f; e.recoilKick = 0.6f; }
+        e.netTimer = 0f;
+        if (e.alive && !p.alive) { e.alive = false; e.deathAnim = 0.001f; e.deathTimer = 4f; }
+        else if (!e.alive && p.alive) { e.alive = true; e.deathAnim = 0f; e.x = p.x; e.z = p.z; e.y = e.visualY = p.y; }
+    }
+
+    public void applyRemoteBot(int id, float x, float y, float z, float yaw, float pitch, float spd, float cr,
+                               int weapon, int type, int hpv, boolean alive, boolean firing, int air, int team) {
+        if (screen != SCREEN_PLAYING) return;
+        Enemy e = findNet(false, id);
+        if (e == null) {
+            if (!alive) return;
+            e = new Enemy();
+            e.netBot = true;
+            e.netId = id;
+            e.x = e.tx = x; e.y = e.ty = e.visualY = y; e.z = e.tz = z;
+            e.maxHp = type == 3 ? 115f : 100f;
+            e.name = "Bot";
+            enemies.add(e);
+        }
+        e.tx = x; e.ty = y; e.tz = z; e.tyaw = yaw;
+        e.aimPitch = pitch; e.speedBlend = spd; e.crouchBlend = cr;
+        e.weaponType = weapon; e.type = type; e.hp = hpv;
+        e.airPhase = air;
+        e.team = team;
+        e.friendly = team == lan.myTeam;
+        if (firing) {
+            if (e.muzzleFlash <= 0f && dist2(e.x, e.z, posX, posZ) < 120f * 120f) {
+                Tracer tr = new Tracer();
+                tr.x0 = e.x + (float) Math.sin(e.yaw) * 0.55f; tr.y0 = e.visualY + 1.34f; tr.z0 = e.z + (float) Math.cos(e.yaw) * 0.55f;
+                tr.x1 = tr.x0 + (float) Math.sin(e.yaw) * 30f; tr.y1 = tr.y0; tr.z1 = tr.z0 + (float) Math.cos(e.yaw) * 30f;
+                tr.maxLife = 0.07f; tr.life = tr.maxLife; tr.r = 1f; tr.g = 0.4f; tr.b = 0.25f;
+                tracers.add(tr);
+            }
+            e.muzzleFlash = 0.08f; e.recoilKick = 1f;
+        }
+        e.netTimer = 0f;
+        if (e.alive && !alive) { e.alive = false; e.deathAnim = 0.001f; e.deathTimer = 2.5f; }
+    }
+
+    private static float dist2(float ax, float az, float bx, float bz) {
+        return (ax - bx) * (ax - bx) + (az - bz) * (az - bz);
+    }
+
+    public void removeRemotePeer(int id) {
+        Enemy e = findNet(true, id);
+        if (e != null) enemies.remove(e);
+    }
+
+    /** Host: a LAN client shot one of the host bots. */
+    public void applyNetHitOnBot(int botId, float dmg, boolean hs, String shooter, int shooterTeam, int shooterId) {
+        Enemy e = findNet(false, botId);
+        if (e == null || !e.alive || e.remote) return;
+        e.hp -= dmg;
+        e.hurtFlash = 0.15f;
+        e.engaged = true;
+        if (e.hp <= 0f) {
+            if (br != null) { br.killBot(e, null, shooter); br.feed.get(0).text = shooter + "  [LAN]  " + e.name; }
+            else { e.alive = false; e.deathAnim = 0.001f; e.deathTimer = 1.2f; }
+            if (gameMode == Level.MODE_CLASH_TDM) toSpawnInWave++;
+            lan.sendKill(shooter, e.name, "", shooterTeam, false);
+        }
+    }
+
+    /** A LAN human shot me. */
+    public void applyNetHitOnMe(float dmg, boolean hs, String shooter, int shooterTeam, int wpn) {
+        if (screen != SCREEN_PLAYING || shooterTeam == lan.myTeam && gameMode != Level.MODE_CLASH_TDM) return;
+        if (shooterTeam == lan.myTeam) return;
+        lastHitBy = shooter;
+        lastHitTeam = shooterTeam;
+        applyPlayerDamage(Math.max(1, Math.round(dmg * 0.55f)), hs);
+    }
+
+    /** Host bot hit me (I'm a client). */
+    public void applyNetBotDamageOnMe(int dmg, boolean hs, String botName) {
+        if (screen != SCREEN_PLAYING) return;
+        lastHitBy = botName;
+        lastHitTeam = 1;
+        applyPlayerDamage(dmg, hs);
+    }
+
+    public void addLanFeed(String killer, String victim, String how) {
+        boolean mine = killer.equals(playerName);
+        if (mine) {
+            kills++;
+            score += 150;
+            showKillFeed("ELIMINATED  " + victim);
+            if (sound != null) sound.playKill();
+        }
+        if (br != null) br.addFeed(killer + "  \u25B8  " + victim, mine);
+        else {
+            killFeedText = killer + "  \u25B8  " + victim;
+            killFeedTimer = 3.5f;
+        }
+    }
+
+    public void onLanMatchEnd(boolean won) {
+        if (screen != SCREEN_PLAYING) return;
+        if (won) triggerBravoWin();
+        else onPlayerKilled("ENEMY TEAM");
+    }
+
+    /** Player eliminated (BR / survival / training): rank + "Oops" end screen. */
+    public void onPlayerKilled(String src) {
+        if (screen != SCREEN_PLAYING) return;
+        hp = 0;
+        deathCause = src;
+        finalRank = Math.max(2, brAlive);
+        screen = SCREEN_GAMEOVER;
+        fireHeld = false;
+        moveJoyX = 0f; moveJoyY = 0f;
+        if (sound != null) sound.playDefeat();
     }
 
     private void updateGlooWalls(float dt) {
         Iterator<GlooWall> it = glooWalls.iterator();
         while (it.hasNext()) {
             GlooWall gw = it.next();
-            gw.deployScale = Math.min(1f, gw.deployScale + dt * 9f);
+            // Slow, heavy rise (~1.25 s) with a grinding jolt pattern - it tears up out of the ground
+            if (gw.deployScale < 1f) {
+                float prev = gw.deployScale;
+                float jolt = 0.55f + 0.45f * (float) Math.abs(Math.sin(gw.deployScale * 19f));
+                gw.deployScale = Math.min(1f, gw.deployScale + dt * 0.80f * jolt);
+                if ((int) (prev * 6f) != (int) (gw.deployScale * 6f)) {
+                    float c = (float) Math.cos(gw.yaw), s2 = (float) Math.sin(gw.yaw);
+                    float off = (rng.nextFloat() - 0.5f) * 2.6f;
+                    spawnBurst(gw.x + c * off, gw.y + 0.1f, gw.z - s2 * off, 6, 0.40f, 0.31f, 0.20f);
+                    screenShake = Math.max(screenShake, 0.18f);
+                }
+            }
             if (gw.hitFlash > 0f) gw.hitFlash -= dt;
             gw.life -= dt;
             if (gw.hp <= 0f || gw.life <= 0f) {
-                spawnBurst(gw.x, gw.y + 1.0f, gw.z, 14, 0.28f, 0.92f, 1.0f);
+                spawnBurst(gw.x, gw.y + 1.0f, gw.z, 20, 0.45f, 0.42f, 0.40f);
                 it.remove();
             }
         }
@@ -1498,7 +2174,7 @@ public class GameState {
                     case Level.PK_GLOO:
                         if (glooCount < 9) {
                             glooCount = Math.min(9, glooCount + 2);
-                            showBanner("+2 GLOO WALL SHIELDS!");
+                            showBanner("+2 GX SHIELD WALLS!");
                         } else taken = false;
                         break;
                     case Level.PK_VEST:
@@ -1535,7 +2211,7 @@ public class GameState {
         showBanner(msg);
     }
 
-    private void spawnBurst(float x, float y, float z, int count, float r, float g, float b) {
+    public void spawnBurst(float x, float y, float z, int count, float r, float g, float b) {
         for (int i = 0; i < count; i++) {
             Particle pt = new Particle();
             pt.x = x; pt.y = y; pt.z = z;
@@ -1570,7 +2246,7 @@ public class GameState {
         return v < lo ? lo : (v > hi ? hi : v);
     }
 
-    private static float wrapAngle(float a) {
+    public static float wrapAngle(float a) {
         while (a > Math.PI) a -= (float) (Math.PI * 2.0);
         while (a < -Math.PI) a += (float) (Math.PI * 2.0);
         return a;

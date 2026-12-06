@@ -17,17 +17,20 @@ public class Level {
     public static final int MODE_CLASSIC_BR = 0;
     public static final int MODE_CLASH_TDM = 1;
     public static final int MODE_SURVIVAL = 2;
+    public static final int MODE_TRAINING = 3;
 
     public static final String[] MODE_NAMES = {
-        "CLASSIC BR",
-        "CLASH TDM",
-        "SURVIVAL"
+        "CLASSIC  \u2022  ERANGEL-X",
+        "TEAM DEATHMATCH",
+        "SURVIVAL",
+        "TRAINING GROUND"
     };
 
     public static final String[] MODE_SUBS = {
-        "Big Open World (72x72m)  \u2022  Multi-Story Houses, Vehicles & Safe Zone",
-        "Fast Close-Combat Arena  \u2022  2-Story Bases, Instant Gear, First to 20",
-        "Town Holdout  \u2022  Endless Tactical Squad Waves, Vehicles & Loot"
+        "100 Players \u2022 4x4 km Island \u2022 Plane Drop, Parachute, Airdrops",
+        "4v4 Close-Combat Arena \u2022 Instant Gear \u2022 First to 20",
+        "Town Holdout \u2022 Endless Squad Waves \u2022 Vehicles & Loot",
+        "All Weapons \u2022 Infinite Ammo \u2022 Targets, Vehicles & Shield Wall"
     };
 
     // Texture IDs used by WorldBuilder & GameView:
@@ -108,6 +111,8 @@ public class Level {
     public static class EnvProp {
         public final int type;
         public final float x, y, z, radius;
+        public int kind = -1;       // v6: tree species (0 = broadleaf, 1 = pine) / rock variant
+        public float scale = 1f;    // v6: instance scale
 
         public EnvProp(int type, float x, float y, float z, float radius) {
             this.type = type;
@@ -130,6 +135,10 @@ public class Level {
     /** Complete built map data for a game mode. */
     public static class MapDef {
         public float worldSize;          // map spans [0 .. worldSize] in X and Z
+        public Terrain terrain;          // v6: heightfield (null = flat y=0 arena)
+        public SpatialGrid grid;         // v6: broadphase (null = linear scans on small maps)
+        public BigMap.Data big;          // v6: island metadata (POIs, chunks, proxies)
+        public boolean training;         // v6: training ground
         public float playerX, playerY, playerZ, playerYaw;
         public final List<WallBox> walls = new ArrayList<WallBox>();
         public final List<FloorSlab> slabs = new ArrayList<FloorSlab>();
@@ -158,8 +167,8 @@ public class Level {
     public static final int PK_HELMET = 8;
 
     // Visual-only architectural detail collected while building (window frames, sills, shutters, door frames, roofs)
-    private static final List<float[]> PENDING_DECOR = new ArrayList<float[]>();
-    private static final List<float[]> PENDING_ROOFS = new ArrayList<float[]>();
+    static final List<float[]> PENDING_DECOR = new ArrayList<float[]>();
+    static final List<float[]> PENDING_ROOFS = new ArrayList<float[]>();
 
     public static MapDef buildMap(int mode) {
         synchronized (PENDING_DECOR) {
@@ -168,7 +177,8 @@ public class Level {
             MapDef m;
             if (mode == MODE_CLASH_TDM) m = buildClashArena();
             else if (mode == MODE_SURVIVAL) m = buildSurvivalTown();
-            else m = buildClassicBermuda();
+            else if (mode == MODE_TRAINING) m = buildTrainingGround();
+            else m = buildClassicBermuda();   // lobby backdrop / fallback when the island is not loaded
             m.decor.addAll(PENDING_DECOR);
             m.roofs.addAll(PENDING_ROOFS);
             PENDING_DECOR.clear();
@@ -177,13 +187,13 @@ public class Level {
         }
     }
 
-    private static void decorBox(float x0, float y0, float z0, float x1, float y1, float z1, int kind) {
+    static void decorBox(float x0, float y0, float z0, float x1, float y1, float z1, int kind) {
         PENDING_DECOR.add(new float[]{Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1),
                 Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1), kind});
     }
 
     /** Adds window/door trim + sills + mullions + open shutters around an opening (visual only, no collision). */
-    private static void addOpeningDecor(boolean alongX, float a0, float a1, float wallC, float yLo, float yHi, boolean door) {
+    static void addOpeningDecor(boolean alongX, float a0, float a1, float wallC, float yLo, float yHi, boolean door) {
         float t = 0.26f * 0.5f + 0.05f;   // trim sticks out 5cm from each wall face
         float fw = 0.09f;                 // trim width
         float w0 = wallC - t, w1 = wallC + t;
@@ -223,7 +233,7 @@ public class Level {
     }
 
     // ================================================================ BUILDING HELPERS
-    private static void addWallSegWithDoorOrWin(List<WallBox> w,
+    static void addWallSegWithDoorOrWin(List<WallBox> w,
             float x0, float z0, float x1, float z1, float y0, float y1,
             int mode, int tex) {
         // mode: 0 = solid wall, 1 = wide doorway (1.8m wide, 2.2m high), 2 = window (2.2m wide, sill 0.95..2.10m)
@@ -275,7 +285,7 @@ public class Level {
      * Footprint: [hx .. hx+W] x [hz .. hz+D], Ground y=0..3.0m, 2nd Floor y=3.0..6.0m, Roof y=6.0m,
      * plus an interior climbable staircase along the West wall and a walk-out 2nd-floor South balcony!
      */
-    private static void addTwoStoryHouse(MapDef m, float hx, float hz, float W, float D, int wallTex) {
+    static void addTwoStoryHouse(MapDef m, float hx, float hz, float W, float D, int wallTex) {
         float h1 = 3.0f, h2 = 6.0f;
 
         // Ground floor outer walls: Front (South z+D) & Back (North z) doorways, East/West windows!
@@ -332,7 +342,7 @@ public class Level {
     }
 
     /** Single-story Village House / Garage with windows, doorway & walkable flat roof via outside stairs! */
-    private static void addRoofClimbHouse(MapDef m, float hx, float hz, float W, float D, int wallTex, boolean extStairs) {
+    static void addRoofClimbHouse(MapDef m, float hx, float hz, float W, float D, int wallTex, boolean extStairs) {
         float h1 = 3.1f;
         addWallSegWithDoorOrWin(m.walls, hx, hz + D, hx + W, hz + D, 0f, h1, 1, wallTex);
         addWallSegWithDoorOrWin(m.walls, hx, hz, hx + W, hz, 0f, h1, 2, wallTex);
@@ -351,7 +361,7 @@ public class Level {
     }
 
     /** Elevated Sniper Watchtower ("Clock Tower" style) with climbable stairs & railings. */
-    private static void addWatchtower(MapDef m, float tx, float tz) {
+    static void addWatchtower(MapDef m, float tx, float tz) {
         float h = 3.4f, S = 4.6f;
         // 4 sturdy corner steel/concrete legs
         m.walls.add(new WallBox(tx, 0f, tz, tx + 0.45f, h + 2.8f, tz + 0.45f, 6));
@@ -381,6 +391,52 @@ public class Level {
     }
 
     // ================================================================ MODE 0: CLASSIC BR (72x72m)
+    // ================================================================ MODE 3: TRAINING GROUND (96x96m)
+    /** Shooting lanes with distance markers, a 2-story house, ramps + parkour blocks, vehicles and gear racks. */
+    private static MapDef buildTrainingGround() {
+        MapDef m = new MapDef();
+        float S = 96f;
+        m.worldSize = S;
+        m.training = true;
+        addPerimeterBoundary(m, S);
+        // concrete firing line + lane dividers
+        m.slabs.add(new FloorSlab(8f, 8f, 40f, 14f, 0.25f, 0.25f, 6));
+        for (float x = 10f; x <= 38.1f; x += 7f) m.walls.add(new WallBox(x - 0.12f, 0f, 14f, x + 0.12f, 1.1f, 20f, 6));
+        // distance boards (10/25/50/75 m) - low walls targets stand behind
+        float[] dist = {10f, 25f, 50f, 75f};
+        for (float d : dist) m.walls.add(new WallBox(9f, 0f, 14f + d - 0.3f, 39f, 0.6f, 14f + d, 3));
+        // practice house + watchtower
+        addTwoStoryHouse(m, 58f, 14f, 10.5f, 9f, 1);
+        addWatchtower(m, 74f, 40f);
+        addRoofClimbHouse(m, 56f, 44f, 8.5f, 7.5f, 4, true);
+        // ramps & parkour cubes
+        m.stairs.add(new StairRamp(48f, 66f, 52f, 78f, 0f, 2.6f, 0, 6));
+        m.slabs.add(new FloorSlab(48f, 78f, 56f, 84f, 2.6f, 2.6f, 6));
+        float[][] cubes = {{60f, 70f, 1.0f}, {63f, 73f, 1.6f}, {66f, 70f, 2.2f}, {69f, 74f, 2.8f}, {72f, 70f, 1.2f}};
+        for (float[] c : cubes) m.walls.add(new WallBox(c[0], 0f, c[1], c[0] + 2.2f, c[2], c[1] + 2.2f, 7));
+        for (float[] c : cubes) m.slabs.add(new FloorSlab(c[0], c[1], c[0] + 2.2f, c[1] + 2.2f, c[2], 0.05f, 7));
+        // roads
+        m.roads.add(new RoadRect(44f, 4f, 50f, 92f, true));
+        m.roads.add(new RoadRect(4f, 88f, 92f, 92f, false));
+        // gear racks (respawning)
+        int[] rack = {PK_USP_DUMMY, PK_SHOTGUN, PK_MP40, PK_SCAR, PK_AWM, PK_VEST, PK_HELMET, PK_MEDKIT, PK_GLOO, PK_AMMO};
+        for (int i = 0; i < rack.length; i++) {
+            if (rack[i] < 0) continue;
+            m.pickups.add(new float[]{rack[i], 10f + i * 3f, 0.27f, 10f});
+        }
+        m.vehicles.add(new float[]{0, 47f, 30f, 0f});
+        m.vehicles.add(new float[]{1, 47f, 50f, 0f});
+        // target dummy spawns (x, y, z) - GameState places static dummies here
+        for (int lane = 0; lane < 4; lane++) for (float d : dist) m.spawns.add(new float[]{12.5f + lane * 7f, 0f, 14f + d + 1.2f});
+        m.playerX = 24f; m.playerY = 0.25f; m.playerZ = 11f; m.playerYaw = 0f;
+        m.props.add(new EnvProp(0, 86f, 0f, 12f, 0.45f));
+        m.props.add(new EnvProp(0, 88f, 0f, 30f, 0.45f));
+        m.props.add(new EnvProp(1, 30f, 0f, 70f, 1.0f));
+        m.props.add(new EnvProp(2, 40f, 0f, 60f, 0.7f));
+        return m;
+    }
+    public static final int PK_USP_DUMMY = -1;
+
     private static MapDef buildClassicBermuda() {
         MapDef m = new MapDef();
         float S = 72f;

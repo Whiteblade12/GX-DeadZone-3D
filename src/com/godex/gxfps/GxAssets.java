@@ -192,8 +192,13 @@ public final class GxAssets {
     }
 
     /** Uploads a texture with full mip chain, REPEAT wrap and anisotropic filtering (if supported). */
+    /** ULTRA graphics: prefer the 2K set in assets/textures_hd/ when a file exists there. */
+    public static boolean hd = false;
+
     public static int loadTexture(Context ctx, String path, int fallbackTex) {
-        Bitmap bmp = loadBitmap(ctx.getAssets(), path);
+        Bitmap bmp = null;
+        if (hd && path.startsWith("textures/")) bmp = loadBitmap(ctx.getAssets(), "textures_hd/" + path.substring(9));
+        if (bmp == null) bmp = loadBitmap(ctx.getAssets(), path);
         if (bmp == null) return fallbackTex;
         int[] ids = new int[1];
         GLES20.glGenTextures(1, ids, 0);
@@ -207,6 +212,37 @@ public final class GxAssets {
         if (ANISO_MAX > 1f) {
             GLES20.glTexParameterf(GLES20.GL_TEXTURE_2D, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY_EXT */, Math.min(8f, ANISO_MAX));
         }
+        bmp.recycle();
+        return ids[0];
+    }
+
+    /** Large map textures: optional power-of-two downsample, RGB_565 to halve GPU memory, CLAMP wrap. */
+    public static int loadTextureScaled(Context ctx, String path, int sample, int fallbackTex) {
+        InputStream in = null;
+        Bitmap bmp = null;
+        try {
+            in = ctx.getAssets().open(path);
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inPreferredConfig = Bitmap.Config.RGB_565;
+            o.inScaled = false;
+            o.inSampleSize = Math.max(1, sample);
+            bmp = BitmapFactory.decodeStream(in, null, o);
+        } catch (Throwable t) {
+            bmp = null;
+        } finally {
+            if (in != null) { try { in.close(); } catch (Throwable ignored) {} }
+        }
+        if (bmp == null) return fallbackTex;
+        int[] ids = new int[1];
+        GLES20.glGenTextures(1, ids, 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0]);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
+        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+        if (ANISO_MAX > 1f) GLES20.glTexParameterf(GLES20.GL_TEXTURE_2D, 0x84FE, Math.min(8f, ANISO_MAX));
         bmp.recycle();
         return ids[0];
     }

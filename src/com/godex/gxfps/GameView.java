@@ -45,13 +45,41 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     // Programs + uniforms
     private int progStatic, progSkin, progDepthStatic, progDepthSkin, progSky;
-    private final int[] uS = new int[20];   // static program uniforms
-    private final int[] uK = new int[20];   // skinned program uniforms
-    private int uDSLightVP, uDSModel, uDKLightVP, uDKModel, uDKBones;
+    private final int[] uS = new int[28];   // static program uniforms
+    private final int[] uK = new int[28];   // skinned program uniforms
+    private int uDSLightVP, uDSModel, uDSInst, uDKLightVP, uDKModel, uDKBones;
     private int uSkyInvVP, uSkyCam, uSkySun, uSkyTime;
-    private static final int U_VP = 0, U_MODEL = 1, U_LIGHTVP = 2, U_TIME = 3, U_MODE = 4, U_TEX = 5, U_SHADOW = 6,
+    static final int U_VP = 0, U_MODEL = 1, U_LIGHTVP = 2, U_TIME = 3, U_MODE = 4, U_TEX = 5, U_SHADOW = 6,
             U_TINT = 7, U_UNLIT = 8, U_CAM = 9, U_SUN = 10, U_SPEC = 11, U_RIM = 12, U_SHADOWON = 13,
             U_TEXEL = 14, U_FOG = 15, U_BONES = 16;
+    static final int U_INST = 17, U_DET0 = 18, U_DET1 = 19, U_NRM = 20, U_NRM1 = 21, U_NRMON = 22, U_FOGP = 23;
+    static final float[] IDENTITY = new float[16];
+    static { Matrix.setIdentityM(IDENTITY, 0); }
+
+    // ---- v6 island renderer + accessors used by IslandRenderer
+    private IslandRenderer island;
+    private final int[] texExtra = new int[17];
+    int texWhiteId() { return texWhite; }
+    boolean lowTier() { return LOW_TIER; }
+    boolean isShadowPass() { return shadowPass; }
+    int progStaticId() { return progStatic; }
+    int progDepthStaticId() { return progDepthStatic; }
+    int[] staticUniforms() { return uS; }
+    int depthInstLoc() { return uDSInst; }
+    int depthLightVPLoc() { return uDSLightVP; }
+    float[] lightVPMat() { return lightVP; }
+    int worldTex(int t) { return texIds[t]; }
+    void drawStaticPublic(GxAssets.GpuMesh m, int tex, float[] model, float r, float g, float b, float a,
+                          float unlit, float spec, float rim, int mode) {
+        drawStatic(m, tex, model, r, g, b, a, unlit, spec, rim, mode);
+    }
+    private boolean bigMap() { return island != null && island.attached(); }
+    private int texLobby;
+    private GxAssets.GpuMesh lobbyQuad;
+    private static boolean isMenu(int sc) {
+        return sc == GameState.SCREEN_LOBBY || sc == GameState.SCREEN_HOWTO || sc == GameState.SCREEN_SETTINGS
+                || sc == GameState.SCREEN_LAN || sc == GameState.SCREEN_SPLASH || sc == GameState.SCREEN_LOADING;
+    }
 
     // Shadow map
     private int shadowFbo = 0, shadowTex = 0;
@@ -165,6 +193,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         fetchUniforms(progSkin, uK);
         uDSLightVP = GLES30.glGetUniformLocation(progDepthStatic, "uLightVP");
         uDSModel = GLES30.glGetUniformLocation(progDepthStatic, "uModel");
+        uDSInst = GLES30.glGetUniformLocation(progDepthStatic, "uInst");
         uDKLightVP = GLES30.glGetUniformLocation(progDepthSkin, "uLightVP");
         uDKModel = GLES30.glGetUniformLocation(progDepthSkin, "uModel");
         uDKBones = GLES30.glGetUniformLocation(progDepthSkin, "uBones");
@@ -181,6 +210,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         // ---- Textures (baked 512..1024px assets; procedural fallback) ----
         texWhite = Textures.makeWhiteTex();
         texIds[0] = texWhite;
+        GxAssets.hd = gs.graphicsQuality >= 2 && !LOW_TIER;   // ULTRA: 2K HD texture set
         int[] fallback = {texWhite, Textures.makeStuccoWarmTex(), Textures.makeStuccoBlueTex(), Textures.makeFactorySteelTex(),
                 Textures.makeBrickVillaTex(), Textures.makeWoodFloorTex(), Textures.makeConcreteTex(), Textures.makeContainerTex(),
                 Textures.makeGlooHexTex(), Textures.makeGrassTex(), Textures.makeAsphaltTex(), Textures.makeRoofTileTex()};
@@ -228,6 +258,17 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             helmets[lv] = GxAssets.fromMeshBuilder(MeshBuilder.buildHelmetOverlay(lv));
         }
         ocean = buildOceanGrid();
+        for (int t = 13; t <= 16; t++) texExtra[t] = GxAssets.loadTexture(ctx, "textures/tex_" + t + ".jpg", texWhite);
+        island = new IslandRenderer(this);
+        island.initGl(ctx);
+        island.treeFull = oak;
+        texLobby = GxAssets.loadTexture(ctx, "ui/lobby_bg.jpg", texWhite);
+        {
+            MeshBuilder qb = new MeshBuilder();
+            qb.quad(-1f, -1f, 0f, 0f, 1f,  1f, -1f, 0f, 1f, 1f,  1f, 1f, 0f, 1f, 0f,  -1f, 1f, 0f, 0f, 0f,
+                    0f, 0f, 1f, 1f, 1f, 1f);
+            lobbyQuad = GxAssets.fromMeshBuilder(qb.build());
+        }
 
         synchronized (gs) {
             rebuildWorld();
@@ -238,7 +279,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     private void fetchUniforms(int prog, int[] u) {
         String[] names = {"uVP", "uModel", "uLightVP", "uTime", "uMode", "uTex", "uShadowMap", "uTint", "uUnlit",
-                "uCamPos", "uSunDir", "uSpec", "uRim", "uShadowOn", "uShadowTexel", "uFogCol", "uBones"};
+                "uCamPos", "uSunDir", "uSpec", "uRim", "uShadowOn", "uShadowTexel", "uFogCol", "uBones",
+                "uInst", "uDet0", "uDet1", "uNrm", "uNrm1", "uNrmOn", "uFogParams"};
         for (int i = 0; i < names.length; i++) u[i] = GLES30.glGetUniformLocation(prog, names[i]);
     }
 
@@ -271,6 +313,15 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         if (horizon != null) GLES30.glDeleteBuffers(1, new int[]{horizon.vbo}, 0);
         if (grass != null) GLES30.glDeleteBuffers(1, new int[]{grass.vbo}, 0);
+        horizon = null;
+        grass = null;
+        if (gs.map.terrain != null && gs.map.big != null) {
+            if (island != null) island.attach(gs.map, ctx);
+            updateProjection(currentFov > 1f ? currentFov : 68f);
+            return;
+        }
+        if (island != null) island.detach();
+        updateProjection(currentFov > 1f ? currentFov : 68f);
         WorldBuilder.WorldMeshes wm = WorldBuilder.buildWorld(gs.map);
         for (int t = 0; t < WorldBuilder.NUM_TEX; t++) world[t] = GxAssets.fromMeshBuilder(wm.byTex[t]);
         horizon = GxAssets.fromMeshBuilder(wm.skyHorizon);
@@ -289,7 +340,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     private void updateProjection(float fovDeg) {
         currentFov = fovDeg;
-        Matrix.perspectiveM(projMat, 0, fovDeg, vpW / (float) vpH, 0.08f, 320f);
+        boolean big = bigMap();
+        Matrix.perspectiveM(projMat, 0, fovDeg, vpW / (float) vpH, big ? 0.1f : 0.08f, big ? 2400f : 320f);
     }
 
     // ================================================================ FRAME
@@ -298,7 +350,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         long now = System.nanoTime();
         float dt = (now - lastFrameNs) * 1e-9f;
         lastFrameNs = now;
-        if (dt < 0f || dt > 0.1f) dt = 0.016f;
+        if (dt < 0f || dt > (LOW_TIER ? 0.6f : 0.1f)) dt = 0.016f;
+        while (LOW_TIER && dt > 0.1f) { gs.update(0.1f); dt -= 0.1f; }   // emulator: keep real-time pace
 
         gs.update(dt);
 
@@ -306,6 +359,18 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             if (gs.mapDirty) {
                 rebuildWorld();
                 gs.mapDirty = false;
+            }
+            if (gs.awaitGpu && !gs.mapDirty) {
+                // warm up terrain + nearby building chunks while the loading screen is still up
+                if (bigMap()) {
+                    float wx = gs.posX, wz = gs.posZ;
+                    if (gs.br != null && gs.br.planeActive) { wx = gs.br.planeX; wz = gs.br.planeZ; }
+                    island.stream(wx, wz);
+                }
+                gs.awaitGpu = false;
+                gs.loadProgress = 1f;
+                gs.screen = GameState.SCREEN_PLAYING;
+                lastFrameNs = System.nanoTime();
             }
             renderFrame();
             System.arraycopy(vpMat, 0, gs.lastViewProj, 0, 16);
@@ -326,13 +391,29 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private float dbgAccum = 0f;
 
     private void updateAudioCues() {
-        if (gs.screen != GameState.SCREEN_PLAYING) return;
-        // Player footsteps synced to the gait cycle
+        if (gs.screen != GameState.SCREEN_PLAYING) { gs.sound.stopPlaneLoop(); gs.sound.stopWind(); return; }
+        // BR airborne loops
+        if (gs.airPhase == GameState.AIR_PLANE) {
+            gs.sound.startPlaneLoop();
+        } else if (gs.airPhase == GameState.AIR_FREEFALL) {
+            float sp = (float) Math.sqrt(gs.velX * gs.velX + gs.velY * gs.velY + gs.velZ * gs.velZ);
+            gs.sound.setWind(Math.min(1f, 0.35f + sp / 90f), 0.8f + sp / 160f);
+        } else if (gs.airPhase == GameState.AIR_CHUTE) {
+            gs.sound.setWind(0.22f, 0.75f);
+        } else {
+            gs.sound.stopPlaneLoop();
+            gs.sound.stopWind();
+        }
+        // Player footsteps synced to the gait cycle (surface aware: grass / concrete / wood)
         if (gs.drivingVehicle == null && gs.onGround && gs.playerSpeedBlend > 0.15f) {
             float ph = gs.playerAnimPhase / (float) Math.PI;
             if ((int) Math.floor(ph) != (int) Math.floor(prevStepPhase)) {
-                boolean hard = gs.posY > 0.25f || onRoad(gs.posX, gs.posZ);
-                gs.sound.playFootstep(hard, gs.isSprinting);
+                float gy = gs.groundY(gs.posX, gs.posZ);
+                int surf;
+                if (gs.posY > gy + 2.5f) surf = SoundEngine.FS_WOOD;
+                else if (gs.posY > gy + 0.15f || onRoad(gs.posX, gs.posZ)) surf = SoundEngine.FS_CONCRETE;
+                else surf = SoundEngine.FS_GRASS;
+                gs.sound.playFootstep(surf, gs.isSprinting);
             }
             prevStepPhase = ph;
         } else {
@@ -364,23 +445,24 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     }
 
     private void renderFrame() {
-        boolean inLobby = (gs.screen == GameState.SCREEN_LOBBY || gs.screen == GameState.SCREEN_HOWTO);
+        boolean inLobby = isMenu(gs.screen);
         boolean drawPlayerBody = computeCamera(inLobby);
         Matrix.multiplyMM(vpMat, 0, projMat, 0, viewMat, 0);
         Matrix.invertM(invVP, 0, vpMat, 0);
         Matrix.invertM(invView, 0, viewMat, 0);
         camPos[0] = invView[12]; camPos[1] = invView[13]; camPos[2] = invView[14];
+        if (bigMap()) island.stream(camPos[0], camPos[2]);
 
         // ---- 1. Shadow map pass ----
         float focusX, focusZ;
-        if (inLobby) { focusX = gs.map.playerX; focusZ = gs.map.playerZ; }
+        if (inLobby) { focusX = 0f; focusZ = 0f; }
         else if (gs.drivingVehicle != null) { focusX = gs.drivingVehicle.x; focusZ = gs.drivingVehicle.z; }
         else {
             focusX = gs.posX + (float) Math.sin(gs.yaw) * 10f;
             focusZ = gs.posZ + (float) Math.cos(gs.yaw) * 10f;
         }
         setupLight(focusX, focusZ);
-        if (shadowsOk) {
+        if (shadowsOk && (gs.graphicsQuality > 0 || isMenu(gs.screen))) {
             GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0);
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
@@ -390,6 +472,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL);
             GLES30.glPolygonOffset(1.6f, 4.0f);
             shadowPass = true;
+            GLES30.glUseProgram(progDepthStatic);
+            if (uDSInst >= 0) GLES30.glUniform1i(uDSInst, 0);
             drawScene(inLobby, drawPlayerBody, focusX, focusZ);
             shadowPass = false;
             GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL);
@@ -405,8 +489,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         drawScene(inLobby, drawPlayerBody, focusX, focusZ);
 
         if (!inLobby) {
-            boolean sniperLens = (gs.currentWeapon == GameState.W_AWM && gs.scopeBlend > 0.55f);
-            if (!drawPlayerBody && gs.drivingVehicle == null && !sniperLens) drawFirstPersonWeapon();
+            boolean sniperLens = ((gs.currentWeapon == GameState.W_AWM || gs.currentWeapon == GameState.W_SCAR) && gs.scopeBlend > 0.55f);
+            if (!drawPlayerBody && gs.drivingVehicle == null && !sniperLens && gs.airPhase == GameState.AIR_NONE) drawFirstPersonWeapon();
         }
     }
 
@@ -416,7 +500,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         fx = (float) Math.floor(fx / texel) * texel;
         fz = (float) Math.floor(fz / texel) * texel;
         float d = 70f;
-        Matrix.setLookAtM(lightView, 0, fx + SUN[0] * d, SUN[1] * d, fz + SUN[2] * d, fx, 0f, fz, 0f, 1f, 0f);
+        float fy = bigMap() ? gs.groundY(fx, fz) : 0f;
+        Matrix.setLookAtM(lightView, 0, fx + SUN[0] * d, fy + SUN[1] * d, fz + SUN[2] * d, fx, fy, fz, 0f, 1f, 0f);
         Matrix.orthoM(lightProj, 0, -SHADOW_HALF, SHADOW_HALF, -SHADOW_HALF, SHADOW_HALF, 1f, 160f);
         Matrix.multiplyMM(lightVP, 0, lightProj, 0, lightView, 0);
     }
@@ -445,10 +530,24 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         GLES30.glUniform1i(u[U_SHADOW], 1);
         GLES30.glUniform3f(u[U_CAM], camPos[0], camPos[1], camPos[2]);
         GLES30.glUniform3f(u[U_SUN], SUN[0], SUN[1], SUN[2]);
-        GLES30.glUniform1f(u[U_SHADOWON], shadowsOk ? 1f : 0f);
+        GLES30.glUniform1f(u[U_SHADOWON], shadowsOk && (gs.graphicsQuality > 0 || isMenu(gs.screen)) ? 1f : 0f);
         GLES30.glUniform1f(u[U_TEXEL], 1f / SHADOW_SIZE);
         GLES30.glUniform3f(u[U_FOG], 0.70f, 0.83f, 0.96f);
         GLES30.glUniform1i(u[U_MODE], 0);
+        if (u[U_INST] >= 0) GLES30.glUniform1i(u[U_INST], 0);
+        if (u[U_NRMON] >= 0) GLES30.glUniform1f(u[U_NRMON], 0f);
+        if (u[U_DET0] >= 0) GLES30.glUniform1i(u[U_DET0], 2);
+        if (u[U_DET1] >= 0) GLES30.glUniform1i(u[U_DET1], 3);
+        if (u[U_NRM] >= 0) GLES30.glUniform1i(u[U_NRM], 4);
+        if (u[U_NRM1] >= 0) GLES30.glUniform1i(u[U_NRM1], 5);
+        if (u[U_FOGP] >= 0) {
+            if (bigMap()) {
+                // thin the haze as the camera climbs so the island reads clearly from the plane
+                float agl = Math.max(0f, camPos[1] - gs.groundY(camPos[0], camPos[2]));
+                GLES30.glUniform2f(u[U_FOGP], 110f + agl * 0.6f, 0.0016f / (1f + agl / 90f));
+            }
+            else GLES30.glUniform2f(u[U_FOGP], 32f, 0.011f);
+        }
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowsOk ? shadowTex : 0);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
@@ -458,15 +557,35 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private boolean computeCamera(boolean inLobby) {
         float targetFov;
         if (inLobby) targetFov = 46f;
+        else if (gs.airPhase == GameState.AIR_PLANE) targetFov = 70f;
+        else if (gs.airPhase == GameState.AIR_FREEFALL) targetFov = 78f;
+        else if (gs.airPhase == GameState.AIR_CHUTE) targetFov = 72f;
         else if (gs.drivingVehicle != null) targetFov = 72f + Math.min(8f, Math.abs(gs.drivingVehicle.speed) * 0.5f);
         else targetFov = 68f + (GameState.SCOPE_FOV[gs.currentWeapon] - 68f) * gs.scopeBlend + (gs.isSprinting ? 4f : 0f);
         if (Math.abs(targetFov - currentFov) > 0.08f) updateProjection(currentFov + (targetFov - currentFov) * 0.25f);
 
         if (inLobby) {
-            float cx = gs.map.playerX, cz = gs.map.playerZ;
-            float sway = (float) Math.sin(gs.clock * 0.35f) * 0.35f;
-            Matrix.setLookAtM(viewMat, 0, cx + 0.15f + sway, 1.42f, cz - 3.6f, cx - 1.25f, 1.02f, cz + 0.3f, 0f, 1f, 0f);
+            // Lobby showcase: soldier on the hangar platform (backdrop billboard), gentle breathing dolly
+            float sway = (float) Math.sin(gs.clock * 0.3f) * 0.06f;
+            Matrix.setLookAtM(viewMat, 0, sway, 1.0f, -4.2f + (float) Math.sin(gs.clock * 0.21f) * 0.05f, 0f, 0.95f, 0f, 0f, 1f, 0f);
             return true;
+        }
+        if (gs.airPhase != GameState.AIR_NONE && gs.br != null) {
+            // Free-look orbit camera around the plane / skydiver (BGMI style)
+            float cp = (float) Math.cos(gs.pitch), sp = (float) Math.sin(gs.pitch);
+            float lx = (float) Math.sin(gs.yaw) * cp, ly = sp, lz = (float) Math.cos(gs.yaw) * cp;
+            float tx, ty, tz, dist;
+            if (gs.airPhase == GameState.AIR_PLANE) {
+                tx = gs.br.planeX; ty = gs.br.planeY + 2f; tz = gs.br.planeZ; dist = 34f;
+            } else {
+                tx = gs.posX; ty = gs.posY + (gs.airPhase == GameState.AIR_CHUTE ? 2.4f : 0.8f); tz = gs.posZ;
+                dist = gs.airPhase == GameState.AIR_CHUTE ? 11.5f : 4.6f;
+            }
+            float ex = tx - lx * dist, ey = ty - ly * dist + 1.2f, ez = tz - lz * dist;
+            float gmin = gs.groundY(ex, ez) + 1.0f;
+            if (ey < gmin) ey = gmin;
+            Matrix.setLookAtM(viewMat, 0, ex, ey, ez, tx + lx * 6f, ty + ly * 6f, tz + lz * 6f, 0f, 1f, 0f);
+            return gs.airPhase != GameState.AIR_PLANE;
         }
         if (gs.drivingVehicle != null) {
             GameState.Vehicle v = gs.drivingVehicle;
@@ -484,8 +603,9 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         float rx = (float) Math.cos(gs.yaw), rz = -(float) Math.sin(gs.yaw);
         float shakeX = (float) Math.sin(gs.clock * 46f) * gs.screenShake * 0.04f;
         float shakeY = (float) Math.cos(gs.clock * 53f) * gs.screenShake * 0.04f;
-        boolean sniperZoomed = (gs.currentWeapon == GameState.W_AWM && gs.scopeBlend > 0.55f);
-        float effTpp = sniperZoomed ? 0f : gs.tppBlend;
+        // BGMI/FF: aiming down sights always drops into the first-person sight picture
+        float adsK = Math.max(0f, Math.min(1f, (gs.scopeBlend - 0.15f) / 0.5f));
+        float effTpp = gs.tppBlend * (1f - adsK);
         if (effTpp > 0.05f) {
             // Over-the-right-shoulder camera (note: character +X is its LEFT, so shoulder offset uses -right)
             float shoulderOff = (0.55f - gs.scopeBlend * 0.18f) * effTpp;
@@ -512,6 +632,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private void drawScene(boolean inLobby, boolean drawPlayerBody, float focusX, float focusZ) {
         // World geometry
         Matrix.setIdentityM(modelMat, 0);
+        if (inLobby) { drawLobbyShowcase(); return; }
+        if (bigMap()) {
+            drawIsland(inLobby, focusX, focusZ);
+        } else {
         if (!shadowPass && horizon != null) drawStatic(horizon, texWhite, modelMat, 1f, 1f, 1f, 1f, 0.55f, 0f, 0f, 0);
         if (!shadowPass && ocean != null) drawStatic(ocean, texOcean, modelMat, 1f, 1f, 1f, 1f, 0f, 1f, 0f, 2);
         for (int t = 1; t < WorldBuilder.NUM_TEX; t++) {
@@ -544,6 +668,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
                 drawStatic(barrel, texWhite, modelMat, 1f, 1f, 1f, 1f, 0f, 0.45f, 0f, 0);
             }
         }
+        } // !bigMap
 
         if (inLobby) {
             drawVehicle(0, gs.map.playerX + 2.1f, 0f, gs.map.playerZ + 3.4f, -0.58f, 0f, 0.25f);
@@ -554,33 +679,44 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
         for (int i = 0; i < gs.vehicles.size(); i++) {
             GameState.Vehicle v = gs.vehicles.get(i);
+            if (bigMap() && dist2(v.x, v.z, camPos[0], camPos[2]) > 400f * 400f) continue;
+            vehPitch = v.pitch; vehRoll = v.roll;
             drawVehicle(v.type, v.x, v.y, v.z, v.yaw, v.wheelSpin, v.steer);
+            vehPitch = vehRoll = 0f;
         }
 
         if (!shadowPass) drawPickups();
 
-        // Gloo walls (cast shadows; translucent crystal in main pass)
-        if (shadowPass) {
-            for (int i = 0; i < gs.glooWalls.size(); i++) {
-                GameState.GlooWall gw = gs.glooWalls.get(i);
-                glooModel(gw);
-                drawStatic(glooWall, texIds[8], modelMat, 1f, 1f, 1f, 1f, 0f, 0f, 0f, 0);
-            }
-        }
+        // GX Studio shield walls (opaque stone blocks erupting from the ground; cast shadows)
+        for (int i = 0; i < gs.glooWalls.size(); i++) drawShieldWall(gs.glooWalls.get(i));
+
+        // BR: plane, airdrops, other skydivers
+        if (gs.br != null) drawBrObjects();
 
         // Player (3rd person)
-        if (drawPlayerBody) {
+        if (drawPlayerBody && gs.airPhase != GameState.AIR_PLANE) {
             float ads = Math.max(gs.scopeBlend, (gs.fireHeld || gs.muzzleTimer > 0f) ? 0.85f : 0f);
-            drawSoldier(0, gs.posX, gs.posY, gs.posZ, gs.yaw, gs.pitch, gs.playerSpeedBlend, gs.isSprinting,
-                    gs.crouchBlend, gs.onGround, gs.playerAnimPhase, gs.currentWeapon, gs.weaponRecoil,
-                    gs.muzzleTimer > 0f, false, 0f, ads);
+            poseProne = gs.proneBlend;
+            poseAir = gs.airPhase;
+            boolean swim = gs.swimming;
+            float bodyYaw = (gs.tppBlend > 0.5f) ? gs.bodyYaw : gs.yaw;
+            drawSoldier(0, gs.posX, gs.posY - (swim ? 0.95f : 0f), gs.posZ, bodyYaw, gs.airPhase != GameState.AIR_NONE ? 0f : gs.pitch,
+                    gs.playerSpeedBlend, gs.isSprinting, gs.crouchBlend, gs.onGround || swim, gs.playerAnimPhase,
+                    gs.currentWeapon, gs.weaponRecoil, gs.muzzleTimer > 0f, false, 0f, ads);
+            if (gs.airPhase == GameState.AIR_CHUTE && gs.br != null) drawChuteAt(gs.posX, gs.posY, gs.posZ, gs.bodyYaw, gs.br.chuteBlend);
+            poseProne = 0f;
+            poseAir = 0;
         }
 
         // AI squads
+        float enemyR = bigMap() ? 210f : 95f;
         for (int i = 0; i < gs.enemies.size(); i++) {
             GameState.Enemy e = gs.enemies.get(i);
+            if (e.airPhase == GameState.AIR_PLANE) continue;
             float d2 = dist2(e.x, e.z, camPos[0], camPos[2]);
-            if (d2 > 95f * 95f) continue;
+            float rr = e.airPhase != GameState.AIR_NONE ? 600f : enemyR;
+            if (d2 > rr * rr) continue;
+            poseAir = e.airPhase;
             if (shadowPass && dist2(e.x, e.z, focusX, focusZ) > 40f * 40f) continue;
             int skin = 1 + (e.type % 3);
             float ads = Math.max(0f, Math.min(1f, 1f - e.speedBlend * 2.2f)) * 0.9f;
@@ -588,6 +724,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             drawSoldier(skin, e.x, e.visualY, e.z, e.yaw, e.aimPitch, e.speedBlend, e.speedBlend > 0.8f,
                     e.crouchBlend, true, e.animPhase, e.weaponType, e.recoilKick, e.muzzleFlash > 0f,
                     e.hurtFlash > 0f, e.alive ? 0f : Math.max(0.001f, e.deathAnim), ads);
+            if (e.airPhase == GameState.AIR_CHUTE) drawChuteAt(e.x, e.visualY, e.z, e.yaw, 1f);
+            poseAir = 0;
         }
 
         if (shadowPass) return;
@@ -595,17 +733,11 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         // ---- Translucent pass ----
         GLES30.glEnable(GLES30.GL_BLEND);
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA);
-        for (int i = 0; i < gs.glooWalls.size(); i++) {
-            GameState.GlooWall gw = gs.glooWalls.get(i);
-            glooModel(gw);
-            float fl = gw.hitFlash > 0f ? 1.5f : 1.0f;
-            drawStatic(glooWall, texIds[8], modelMat, fl, fl, 1.1f, 0.88f, 0.25f, 0.9f, 0.6f, 0);
-        }
-        if (gs.gameMode == Level.MODE_CLASSIC_BR) {
+        if (gs.gameMode == Level.MODE_CLASSIC_BR && (gs.br == null || gs.br.zone.phase >= 0)) {
             GLES30.glDepthMask(false);
             Matrix.setIdentityM(modelMat, 0);
-            Matrix.translateM(modelMat, 0, gs.zoneCenterX, 0f, gs.zoneCenterZ);
-            Matrix.scaleM(modelMat, 0, gs.zoneRadius, 1f, gs.zoneRadius);
+            Matrix.translateM(modelMat, 0, gs.zoneCenterX, bigMap() ? -40f : 0f, gs.zoneCenterZ);
+            Matrix.scaleM(modelMat, 0, gs.zoneRadius, bigMap() ? 60f : 1f, gs.zoneRadius);
             drawStatic(safeZone, texIds[8], modelMat, 0.30f, 0.78f, 1.0f, 0.30f, 0.92f, 0f, 0f, 0);
             GLES30.glDepthMask(true);
         }
@@ -622,6 +754,145 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         GLES30.glDepthMask(true);
         GLES30.glDisable(GLES30.GL_BLEND);
+    }
+
+    // ================================================================ v6 ISLAND + BR OBJECTS
+    private void drawIsland(boolean inLobby, float focusX, float focusZ) {
+        if (!shadowPass && ocean != null) {
+            float sc = 10f;
+            float ox = (float) Math.floor(camPos[0] / 50f) * 50f - 40f * sc, oz = (float) Math.floor(camPos[2] / 50f) * 50f - 40f * sc;
+            Matrix.setIdentityM(modelMat, 0);
+            Matrix.translateM(modelMat, 0, ox, 0f, oz);
+            Matrix.scaleM(modelMat, 0, sc, 1f, sc);
+            drawStatic(ocean, texOcean, modelMat, 1f, 1f, 1f, 1f, 0f, 1f, 0f, 2);
+        }
+        if (!shadowPass) {
+            bindLitProgram(progStatic, uS);
+            island.drawTerrain(vpMat, camPos[0], camPos[2]);
+        }
+        island.drawBuildings(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
+        island.drawVegetation(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
+        Matrix.setIdentityM(modelMat, 0);
+    }
+
+    private void drawLobbyShowcase() {
+        if (!shadowPass && lobbyQuad != null) {
+            // full-screen backdrop: a camera-facing quad 20 m out, cover-fit to the 1.79:1 artwork
+            float D = 20f;
+            float hh = D * (float) Math.tan(Math.toRadians(currentFov > 1f ? currentFov : 46f) * 0.5);
+            float asp = vpW / (float) Math.max(1, vpH);
+            float hw = hh * asp;
+            float imgA = 1376f / 768f;
+            if (hw / hh > imgA) hh = hw / imgA; else hw = hh * imgA;
+            Matrix.setIdentityM(tmpMat, 0);
+            Matrix.translateM(tmpMat, 0, 0f, 0f, -D);
+            Matrix.scaleM(tmpMat, 0, hw, hh, 1f);
+            Matrix.multiplyMM(modelMat, 0, invView, 0, tmpMat, 0);
+            GLES30.glDepthMask(false);
+            drawStatic(lobbyQuad, texLobby, modelMat, 1f, 1f, 1f, 1f, 1f, 0f, 0f, 0);
+            GLES30.glDepthMask(true);
+            // soft contact shadow on the platform
+            if (island != null && island.smokePuff != null) {
+                GLES30.glEnable(GLES30.GL_BLEND);
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA);
+                GLES30.glDepthMask(false);
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.scaleM(modelMat, 0, 0.75f, 0.02f, 0.55f);
+                drawStatic(island.smokePuff, texWhite, modelMat, 0f, 0f, 0f, 0.55f, 1f, 0f, 0f, 0);
+                GLES30.glDepthMask(true);
+                GLES30.glDisable(GLES30.GL_BLEND);
+            }
+        }
+        float idle = gs.clock * 1.4f;
+        drawSoldier(0, 0f, 0f, 0f, (float) Math.PI + gs.lobbySpin, 0.02f, 0f, false, 0f, true, idle,
+                gs.lobbyWeapon, 0f, false, false, 0f, 0f);
+        Matrix.setIdentityM(modelMat, 0);
+    }
+
+    private void drawBrObjects() {
+        BattleRoyale br = gs.br;
+        if (br.planeActive) drawPlaneAt(br.planeX, br.planeY, br.planeZ, br.planeYaw);
+        if (br.dropPlaneT >= 0f) {
+            float yaw = (float) Math.atan2(br.dropBx - br.dropAx, br.dropBz - br.dropAz);
+            drawPlaneAt(br.dropPlaneX(), 330f, br.dropPlaneZ(), yaw);
+        }
+        for (int i = 0; i < br.drops.size(); i++) {
+            BattleRoyale.Airdrop d = br.drops.get(i);
+            if (dist2(d.x, d.z, camPos[0], camPos[2]) > 900f * 900f) continue;
+            Matrix.setIdentityM(modelMat, 0);
+            Matrix.translateM(modelMat, 0, d.x, d.y, d.z);
+            float fl = d.opened ? 0.6f : 1f;
+            drawStatic(island.airCrate, texWhite, modelMat, fl, fl, fl, 1f, 0f, 0.4f, 0.2f, 0);
+            if (!d.landed) drawChuteAt(d.x, d.y + 0.6f, d.z, 0f, 1f);
+            else if (!shadowPass && !d.opened) {
+                // red signal smoke column
+                GLES30.glEnable(GLES30.GL_BLEND);
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA);
+                GLES30.glDepthMask(false);
+                for (int k = 0; k < 9; k++) {
+                    float ph = (d.smoke * 0.35f + k / 9f) % 1f;
+                    Matrix.setIdentityM(modelMat, 0);
+                    Matrix.translateM(modelMat, 0, d.x + (float) Math.sin(k * 2.1f + d.smoke) * ph * 2f, d.y + 1f + ph * 26f, d.z + ph * 3f);
+                    float sz = 0.6f + ph * 3.2f;
+                    Matrix.scaleM(modelMat, 0, sz, sz, sz);
+                    drawStatic(island.smokePuff, texWhite, modelMat, 1f, 0.25f, 0.18f, 0.55f * (1f - ph), 0.6f, 0f, 0f, 0);
+                }
+                GLES30.glDepthMask(true);
+                GLES30.glDisable(GLES30.GL_BLEND);
+            }
+        }
+    }
+
+    private void drawPlaneAt(float x, float y, float z, float yaw) {
+        if (island == null || island.plane == null) return;
+        Matrix.setIdentityM(charRoot, 0);
+        Matrix.translateM(charRoot, 0, x, y, z);
+        Matrix.rotateM(charRoot, 0, (float) Math.toDegrees(yaw), 0f, 1f, 0f);
+        Matrix.rotateM(charRoot, 0, (float) Math.sin(gs.clock * 0.6f) * 1.5f, 0f, 0f, 1f);
+        drawStatic(island.plane, texWhite, charRoot, 1f, 1f, 1f, 1f, 0f, 0.7f, 0.2f, 0);
+        float[] ex = {-10.5f, -5.4f, 5.4f, 10.5f};
+        for (float e : ex) {
+            Matrix.setIdentityM(tmpMat, 0);
+            Matrix.translateM(tmpMat, 0, e, 1.3f, 4.2f);
+            Matrix.rotateM(tmpMat, 0, (gs.clock * 2200f) % 360f, 0f, 0f, 1f);
+            Matrix.multiplyMM(modelMat, 0, charRoot, 0, tmpMat, 0);
+            drawStatic(island.propeller, texWhite, modelMat, 1f, 1f, 1f, 1f, 0f, 0.3f, 0f, 0);
+        }
+    }
+
+    private void drawChuteAt(float x, float y, float z, float yaw, float open) {
+        if (island == null || island.chute == null || open < 0.05f) return;
+        Matrix.setIdentityM(modelMat, 0);
+        Matrix.translateM(modelMat, 0, x, y + 1.0f + 4.6f * open, z);
+        Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(yaw), 0f, 1f, 0f);
+        Matrix.rotateM(modelMat, 0, (float) Math.sin(gs.clock * 1.3f + x) * 4f, 0f, 0f, 1f);
+        Matrix.scaleM(modelMat, 0, 0.3f + 0.7f * open, 0.4f + 0.6f * open, 0.3f + 0.7f * open);
+        drawStatic(island.chute, texWhite, modelMat, 1f, 1f, 1f, 1f, 0f, 0.25f, 0.15f, 0);
+    }
+
+    /** 4x3 stone blocks; each column erupts with a stagger, overshoots and settles (scary rise). */
+    private void drawShieldWall(GameState.GlooWall gw) {
+        if (island == null) return;
+        float k0 = gw.deployScale;
+        float fl = gw.hitFlash > 0f ? 1.45f : 1f;
+        float lifeFade = gw.life < 2f ? Math.max(0f, gw.life / 2f) : 1f;
+        for (int c = 0; c < 4; c++) {
+            float kc = clamp(k0 * 1.45f - (c == 1 || c == 2 ? 0f : 0.22f) - c * 0.03f, 0f, 1f);
+            // ease-out-back for a violent overshoot, then rumble
+            float e = 1f + 2.4f * (float) Math.pow(kc - 1f, 3) + 1.4f * (float) Math.pow(kc - 1f, 2);
+            float rumble = kc < 1f ? (float) Math.sin(gs.clock * 70f + c) * 0.03f : 0f;
+            float sink = (1f - lifeFade) * 2.4f;
+            float yOff = -(1f - e) * (GameState.SHIELD_H + 0.4f) - sink + rumble;
+            for (int r = 0; r < 3; r++) {
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, gw.x, gw.y + yOff, gw.z);
+                Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(gw.yaw), 0f, 1f, 0f);
+                // slight tilt while erupting
+                Matrix.rotateM(modelMat, 0, (1f - kc) * (c - 1.5f) * 6f, 0f, 0f, 1f);
+                drawStatic(island.shieldBlocks[r * 4 + c], island.texShield, modelMat, fl, fl * 0.97f, fl * 0.95f, 1f,
+                        0.12f, 0.2f, 0.25f, 0);
+            }
+        }
     }
 
     private void glooModel(GameState.GlooWall gw) {
@@ -664,10 +935,14 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     }
 
     // ================================================================ VEHICLES
+    private float vehPitch, vehRoll;
+
     private void drawVehicle(int type, float x, float y, float z, float yaw, float spin, float steer) {
         Matrix.setIdentityM(charRoot, 0);
         Matrix.translateM(charRoot, 0, x, y, z);
         Matrix.rotateM(charRoot, 0, (float) Math.toDegrees(yaw), 0f, 1f, 0f);
+        if (vehPitch != 0f) Matrix.rotateM(charRoot, 0, -(float) Math.toDegrees(vehPitch), 1f, 0f, 0f);
+        if (vehRoll != 0f) Matrix.rotateM(charRoot, 0, (float) Math.toDegrees(vehRoll), 0f, 0f, 1f);
         drawStatic(type == 0 ? jeep : pickup, texWhite, charRoot, 1f, 1f, 1f, 1f, 0f, 0.85f, 0.2f, 0);
         float wx = (type == 0) ? 0.82f : 0.86f;
         float wzF = (type == 0) ? 1.10f : 1.25f;
@@ -693,8 +968,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         buildPose(wIdx == GameState.W_USP, speed, sprint, crouch, grounded, phase, death, ads);
 
         // Runtime upper-body pitch aiming around Spine1 + recoil kick
-        if (death <= 0f) {
-            float aim = clamp(pitch, -1.05f, 1.05f) + recoil * 0.06f;
+        if (death <= 0f && !gunHidden) {
+            float aim = clamp(pitch, -1.05f, 1.05f) * (1f - clamp(poseProne, 0f, 1f) * 0.7f) + recoil * 0.06f;
             applyUpperPitch(-aim, recoil);
         }
 
@@ -705,7 +980,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         float tr = hurt ? 1.55f : 1f, tg = hurt ? 0.62f : 1f, tb = hurt ? 0.62f : 1f;
         drawSkinned(charRoot, charTex[Math.max(0, Math.min(3, skin))], tr, tg, tb);
 
-        // Weapon locked to skeleton socket
+        // Weapon locked to skeleton socket (hidden while skydiving / under canopy)
+        if (gunHidden) return;
         Matrix.multiplyMM(gunWorld, 0, charRoot, 0, poseG, 0);
         drawStatic(guns[wIdx], texWhite, gunWorld, tr * 1.05f, tg * 1.05f, tb * 1.05f, 1f, 0f, 0.9f, 0.25f, 0);
 
@@ -724,13 +1000,27 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     }
 
     private static final int C_IDLE = 0, C_WALK = 1, C_RUN = 2, C_ADS = 3, C_CIDLE = 4, C_CWALK = 5, C_JUMP = 6, C_DEATH = 7;
+    private static final int C_SPRINT = 16, C_PRONE = 17, C_CRAWL = 18, C_FREEFALL = 19, C_CHUTE = 20,
+            C_SPRINT_P = 21, C_PRONE_P = 22, C_CRAWL_P = 23;
+    private float poseProne = 0f;     // set by caller before drawSoldier
+    private int poseAir = 0;          // GameState.AIR_*
+    private boolean gunHidden = false;
 
     private void buildPose(boolean pistol, float speed, boolean sprint, float crouch, boolean grounded,
                            float phase, float death, float ads) {
         int base = (pistol && anims.clips >= 16) ? 8 : 0;
         int F = anims.frames;
+        boolean v6 = anims.clips >= 24;
         java.util.Arrays.fill(poseB, 0f);
         java.util.Arrays.fill(poseG, 0f);
+        gunHidden = false;
+        if (v6 && death <= 0f && (poseAir == GameState.AIR_FREEFALL || poseAir == GameState.AIR_CHUTE)) {
+            sample(poseAir == GameState.AIR_FREEFALL ? C_FREEFALL : C_CHUTE, (gs.clock * 12f + phase) % F, true);
+            System.arraycopy(sampB, 0, poseB, 0, poseB.length);
+            System.arraycopy(sampG, 0, poseG, 0, 16);
+            gunHidden = true;
+            return;
+        }
         if (death > 0f) {
             sample(base + C_DEATH, Math.min(1f, death) * (F - 1), false);
             System.arraycopy(sampB, 0, poseB, 0, poseB.length);
@@ -748,17 +1038,24 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         float c = clamp(crouch, 0f, 1f);
         float air = grounded ? 0f : 1f;
 
-        float wStand = (1f - c) * (1f - air);
-        float wCrouch = c * (1f - air);
+        float pr = v6 ? clamp(poseProne, 0f, 1f) : 0f;
+        float wStand = (1f - c) * (1f - air) * (1f - pr);
+        float wCrouch = c * (1f - air) * (1f - pr);
         accumulate(base + C_IDLE, idleFrame, true, wStand * (1f - wMove));
         accumulate(base + C_WALK, gaitFrame, true, wStand * wMove * (1f - wRun));
-        accumulate(base + C_RUN, gaitFrame, true, wStand * wMove * wRun);
+        if (v6 && sprint) accumulate(pistol ? C_SPRINT_P : C_SPRINT, gaitFrame, true, wStand * wMove * wRun);
+        else accumulate(base + C_RUN, gaitFrame, true, wStand * wMove * wRun);
+        if (pr > 0.001f) {
+            float crawlW = smooth(0.03f, 0.18f, s);
+            accumulate(pistol ? C_PRONE_P : C_PRONE, idleFrame, true, pr * (1f - air) * (1f - crawlW));
+            accumulate(pistol ? C_CRAWL_P : C_CRAWL, gaitFrame, true, pr * (1f - air) * crawlW);
+        }
         accumulate(base + C_CIDLE, idleFrame, true, wCrouch * (1f - wMove));
         accumulate(base + C_CWALK, gaitFrame, true, wCrouch * wMove);
         accumulate(base + C_JUMP, idleFrame, true, air);
 
         // Upper-body ADS layer (spine, arms, hands, weapon) - suppressed while sprinting
-        float a = clamp(ads, 0f, 1f) * (1f - wRun * wMove) * (1f - air * 0.5f);
+        float a = clamp(ads, 0f, 1f) * (1f - wRun * wMove) * (1f - air * 0.5f) * (1f - pr);
         if (a > 0.01f) {
             sample(base + C_ADS, idleFrame, true);
             // Re-anchor the ADS upper body onto the current locomotion/crouch Spine1 joint position

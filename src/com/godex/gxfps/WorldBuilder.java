@@ -298,4 +298,57 @@ public final class WorldBuilder {
         }
         return new WorldMeshes(built, sky.build());
     }
+
+    // ================================================================ v6: per-chunk build (streamed island)
+    /** Builds only the given element indices (one 250 m chunk) into per-texture meshes. Safe off the GL thread. */
+    public static MeshBuilder.Mesh[] buildChunk(Level.MapDef map, int[] walls, int[] slabs, int[] stairs, int[] decor, int[] roofs) {
+        MeshBuilder[] mbs = new MeshBuilder[NUM_TEX];
+        for (int i = 0; i < NUM_TEX; i++) mbs[i] = new MeshBuilder();
+        for (int wi : walls) addWallBox(mbs, map.walls.get(wi));
+        for (int si : slabs) addSlab(mbs, map.slabs.get(si));
+        for (int si : stairs) addStair(mbs, map.stairs.get(si));
+        for (int di : decor) addDecor(mbs, map.decor.get(di));
+        for (int ri : roofs) { float[] r = map.roofs.get(ri); addHipRoof(mbs[11], mbs[6], r[0], r[1], r[2], r[3], r[4], r[5]); }
+        MeshBuilder.Mesh[] out = new MeshBuilder.Mesh[NUM_TEX];
+        for (int i = 0; i < NUM_TEX; i++) out[i] = mbs[i].getVertexCount() > 0 ? mbs[i].build() : null;
+        return out;
+    }
+
+    static void addWallBox(MeshBuilder[] mbs, Level.WallBox wb) {
+        int tid = (wb.tex >= 1 && wb.tex < NUM_TEX) ? wb.tex : 6;
+        float sx = wb.x1 - wb.x0, sy = wb.y1 - wb.y0, sz = wb.z1 - wb.z0;
+        mbs[tid].addBoxUV((wb.x0 + wb.x1) * 0.5f, (wb.y0 + wb.y1) * 0.5f, (wb.z0 + wb.z1) * 0.5f, sx, sy, sz,
+                1f, 1f, 1f, Math.max(sx, sz) * 0.45f, sy * 0.45f);
+    }
+
+    static void addSlab(MeshBuilder[] mbs, Level.FloorSlab sl) {
+        int tid = (sl.tex >= 1 && sl.tex < NUM_TEX) ? sl.tex : 5;
+        float sx = sl.x1 - sl.x0, sz = sl.z1 - sl.z0;
+        mbs[tid].addBoxUV((sl.x0 + sl.x1) * 0.5f, sl.yTop - sl.thickness * 0.5f, (sl.z0 + sl.z1) * 0.5f, sx, sl.thickness, sz,
+                1f, 1f, 1f, sx * 0.4f, sz * 0.4f);
+    }
+
+    static void addStair(MeshBuilder[] mbs, Level.StairRamp st) {
+        int tid = (st.tex >= 1 && st.tex < NUM_TEX) ? st.tex : 5;
+        int steps = Math.max(8, Math.min(24, (int) ((st.yHigh - st.yLow) / 0.25f)));
+        float dy = (st.yHigh - st.yLow) / steps;
+        for (int k = 0; k < steps; k++) {
+            float yStep = st.yLow + (k + 1) * dy;
+            float f0 = k / (float) steps, f1 = (k + 1) / (float) steps;
+            float bx0 = st.x0, bx1 = st.x1, bz0 = st.z0, bz1 = st.z1;
+            if (st.dir == 0) { bz0 = st.z0 + (st.z1 - st.z0) * f0; bz1 = st.z0 + (st.z1 - st.z0) * f1; }
+            else if (st.dir == 1) { bz1 = st.z1 - (st.z1 - st.z0) * f0; bz0 = st.z1 - (st.z1 - st.z0) * f1; }
+            else if (st.dir == 2) { bx0 = st.x0 + (st.x1 - st.x0) * f0; bx1 = st.x0 + (st.x1 - st.x0) * f1; }
+            else { bx1 = st.x1 - (st.x1 - st.x0) * f0; bx0 = st.x1 - (st.x1 - st.x0) * f1; }
+            mbs[tid].addBoxUV((bx0 + bx1) * 0.5f, yStep - dy * 0.6f, (bz0 + bz1) * 0.5f,
+                    bx1 - bx0, dy * 1.25f, bz1 - bz0, 0.96f, 0.96f, 0.96f, 0.6f, 0.3f);
+        }
+    }
+
+    static void addDecor(MeshBuilder[] mbs, float[] d) {
+        float sx = d[3] - d[0], sy = d[4] - d[1], sz = d[5] - d[2];
+        float cxd = (d[0] + d[3]) * 0.5f, cyd = (d[1] + d[4]) * 0.5f, czd = (d[2] + d[5]) * 0.5f;
+        if (d[6] < 0.5f) mbs[6].addBoxUV(cxd, cyd, czd, sx, sy, sz, 1.18f, 1.16f, 1.10f, Math.max(sx, sz) * 0.5f, sy * 0.5f);
+        else mbs[5].addBoxUV(cxd, cyd, czd, sx, sy, sz, 0.42f, 0.86f, 0.80f, Math.max(sx, sz) * 0.8f, sy * 0.8f);
+    }
 }

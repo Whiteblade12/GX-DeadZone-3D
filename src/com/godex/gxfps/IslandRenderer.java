@@ -1,0 +1,635 @@
+package com.godex.gxfps;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.opengl.GLES30;
+import android.opengl.GLUtils;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.ShortBuffer;
+import java.util.ArrayList;
+import java.util.concurrent.ConcurrentLinkedQueue;
+
+/**
+ * GX DeadZone v6 - streamed renderer for the 4x4 km island.
+ *  - 16x16 terrain chunks, 4 LODs sharing one index buffer per LOD, skirts hide cracks
+ *  - building geometry per chunk generated on a worker thread, uploaded with a per-frame budget,
+ *    coloured box proxies at distance
+ *  - GPU-instanced broadleaf / pine forests and rocks (full model near, low-poly far)
+ *  - frustum culling per chunk AABB
+ */
+public final class IslandRenderer {
+
+    private final GameView gv;
+    private Level.MapDef map;
+    private Terrain t;
+    private BigMap.Data d;
+    private int C;
+
+    // terrain
+    private final int[] lodIbo = new int[4];
+    private final int[] lodIdxCount = new int[4];
+    private int[] chunkVbo, chunkLod;
+    private float[] cMinY, cMaxY;
+
+    // buildings
+    private GxAssets.GpuMesh[][] chunkMeshes;     // [chunk][tex]
+    private boolean[] chunkRequested;
+    private GxAssets.GpuMesh[] proxy;
+    private final ConcurrentLinkedQueue<Object[]> ready = new ConcurrentLinkedQueue<Object[]>();
+    private final ConcurrentLinkedQueue<Integer> requests = new ConcurrentLinkedQueue<Integer>();
+    private Thread worker;
+    private volatile boolean running;
+
+    // vegetation instancing
+    private int[] instBroad, instPine, instRock;
+    private int[] nBroad, nPine, nRock;
+    public GxAssets.GpuMesh treeFull, pineFull, treeLow, pineLow, rockMesh;
+
+    // misc meshes
+    public GxAssets.GpuMesh plane, chute, airCrate, propeller, smokePuff;
+    public final GxAssets.GpuMesh[] shieldBlocks = new GxAssets.GpuMesh[12];
+    public int texShield, texMap, texDetGrass, texDetRock, texNrmGrass, texNrmRock;
+    public final int[] texNrm = new int[WorldBuilder.NUM_TEX];
+
+    public static final float DETAIL_R = 420f;   // building detail stream radius
+    public static final float FULL_TREE_R = 150f;
+    public static final float VEG_FAR_R = 1100f;
+
+    public IslandRenderer(GameView gv) {
+        this.gv = gv;
+    }
+
+    // ------------------------------------------------------------------ one-time GL resources
+    public void initGl(android.content.Context ctx) {
+        for (int lod = 0; lod < 4; lod++) {
+            short[] idx = Terrain.buildLodIndices(lod);
+            ShortBuffer sb = ByteBuffer.allocateDirect(idx.length * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
+            sb.put(idx).position(0);
+            int[] id = new int[1];
+            GLES30.glGenBuffers(1, id, 0);
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, id[0]);
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, idx.length * 2, sb, GLES30.GL_STATIC_DRAW);
+            lodIbo[lod] = id[0];
+            lodIdxCount[lod] = idx.length;
+        }
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0);
+
+        int w = gv.texWhiteId();
+        texDetGrass = GxAssets.loadTexture(ctx, "textures/det_grass.jpg", w);
+        texDetRock = GxAssets.loadTexture(ctx, "textures/det_rock.jpg", w);
+        texNrmGrass = GxAssets.loadTexture(ctx, "textures/detn_grass.jpg", 0);
+        texNrmRock = GxAssets.loadTexture(ctx, "textures/detn_rock.jpg", 0);
+        for (int i = 1; i < WorldBuilder.NUM_TEX; i++) {
+            if (i == 8) continue;
+            texNrm[i] = GxAssets.loadTexture(ctx, "textures/nrm_" + i + ".jpg", 0);
+        }
+        texShield = makeShieldTexture();
+
+        MeshBuilder mb = new MeshBuilder();
+        buildPine(mb, false);
+        pineFull = GxAssets.fromMeshBuilder(mb.build());
+        mb = new MeshBuilder();
+        buildPine(mb, true);
+        pineLow = GxAssets.fromMeshBuilder(mb.build());
+        mb = new MeshBuilder();
+        buildBroadLow(mb);
+        treeLow = GxAssets.fromMeshBuilder(mb.build());
+        mb = new MeshBuilder();
+        buildRock(mb);
+        rockMesh = GxAssets.fromMeshBuilder(mb.build());
+        plane = GxAssets.fromMeshBuilder(buildPlane());
+        mb = new MeshBuilder();
+        mb.addBox(0f, 0f, 0f, 0.12f, 2.6f, 0.12f, 0.25f, 0.25f, 0.27f);
+        mb.addBox(0f, 0f, 0f, 2.6f, 0.12f, 0.12f, 0.25f, 0.25f, 0.27f);
+        propeller = GxAssets.fromMeshBuilder(mb.build());
+        chute = GxAssets.fromMeshBuilder(buildChute());
+        airCrate = GxAssets.fromMeshBuilder(buildAirCrate());
+        mb = new MeshBuilder();
+        mb.addEllipsoid(0f, 0f, 0f, 1f, 1f, 1f, 7, 10, 1f, 1f, 1f);
+        smokePuff = GxAssets.fromMeshBuilder(mb.build());
+        for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) shieldBlocks[r * 4 + c] = GxAssets.fromMeshBuilder(buildShieldBlock(c, r));
+    }
+
+    // ------------------------------------------------------------------ attach a world
+    public void attach(Level.MapDef m, android.content.Context ctx) {
+        detach();
+        map = m;
+        t = m.terrain;
+        d = m.big;
+        C = t.chunks;
+        int NC = C * C;
+        chunkVbo = new int[NC];
+        chunkLod = new int[NC];
+        cMinY = new float[NC];
+        cMaxY = new float[NC];
+        chunkMeshes = new GxAssets.GpuMesh[NC][];
+        chunkRequested = new boolean[NC];
+        proxy = new GxAssets.GpuMesh[NC];
+        for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
+            int c = cz * C + cx;
+            chunkLod[c] = -1;
+            cMinY[c] = t.chunkMinY(cx, cz) - Terrain.SKIRT;
+            cMaxY[c] = Math.max(t.chunkMaxY(cx, cz), 0f) + 14f;
+            float[] p = d.cProxy[c];
+            if (p.length > 0) proxy[c] = GxAssets.uploadStatic(p, p.length / 11);
+        }
+        // macro colour map: 4096 on capable GPUs, 2048 on low tier
+        if (texMap != 0) GLES30.glDeleteTextures(1, new int[]{texMap}, 0);
+        texMap = GxAssets.loadTextureScaled(ctx, "map/erangel_color.jpg", gv.lowTier() ? 2 : 1, gv.texWhiteId());
+
+        instBroad = new int[NC]; instPine = new int[NC]; instRock = new int[NC];
+        nBroad = new int[NC]; nPine = new int[NC]; nRock = new int[NC];
+        for (int c = 0; c < NC; c++) {
+            nBroad[c] = d.cTreesBroad[c].length / 4; instBroad[c] = uploadInst(d.cTreesBroad[c]);
+            nPine[c] = d.cTreesPine[c].length / 4; instPine[c] = uploadInst(d.cTreesPine[c]);
+            nRock[c] = d.cRocks[c].length / 4; instRock[c] = uploadInst(d.cRocks[c]);
+        }
+        running = true;
+        worker = new Thread(new Runnable() {
+            @Override public void run() { workerLoop(); }
+        }, "gx-chunks");
+        worker.setPriority(Thread.MIN_PRIORITY + 1);
+        worker.start();
+    }
+
+    public boolean attached() { return map != null; }
+
+    public void detach() {
+        running = false;
+        if (worker != null) { worker.interrupt(); worker = null; }
+        if (map == null) return;
+        int NC = C * C;
+        for (int c = 0; c < NC; c++) {
+            if (chunkVbo[c] != 0) GLES30.glDeleteBuffers(1, new int[]{chunkVbo[c]}, 0);
+            freeChunk(c);
+            if (proxy[c] != null) GLES30.glDeleteBuffers(1, new int[]{proxy[c].vbo}, 0);
+            int[] ib = {instBroad[c], instPine[c], instRock[c]};
+            for (int b : ib) if (b != 0) GLES30.glDeleteBuffers(1, new int[]{b}, 0);
+        }
+        ready.clear();
+        requests.clear();
+        map = null;
+    }
+
+    private int uploadInst(float[] a) {
+        if (a.length == 0) return 0;
+        FloatBuffer fb = ByteBuffer.allocateDirect(a.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        fb.put(a).position(0);
+        int[] id = new int[1];
+        GLES30.glGenBuffers(1, id, 0);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, id[0]);
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, a.length * 4, fb, GLES30.GL_STATIC_DRAW);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0);
+        return id[0];
+    }
+
+    private void workerLoop() {
+        while (running) {
+            Integer c = requests.poll();
+            if (c == null) {
+                try { Thread.sleep(8); } catch (InterruptedException e) { return; }
+                continue;
+            }
+            Level.MapDef m = map;
+            if (m == null) return;
+            MeshBuilder.Mesh[] meshes = WorldBuilder.buildChunk(m, d.cWalls[c], d.cSlabs[c], d.cStairs[c], d.cDecor[c], d.cRoofs[c]);
+            ready.add(new Object[]{c, meshes});
+        }
+    }
+
+    private void freeChunk(int c) {
+        GxAssets.GpuMesh[] ms = chunkMeshes[c];
+        if (ms != null) for (GxAssets.GpuMesh g : ms) if (g != null) GLES30.glDeleteBuffers(1, new int[]{g.vbo}, 0);
+        chunkMeshes[c] = null;
+        chunkRequested[c] = false;
+    }
+
+    // ------------------------------------------------------------------ streaming (GL thread, once per frame)
+    public void stream(float camX, float camZ) {
+        if (map == null) return;
+        float cs = t.chunkSize;
+        // finished building chunks -> GPU (budget 2/frame)
+        for (int k = 0; k < 2; k++) {
+            Object[] r = ready.poll();
+            if (r == null) break;
+            int c = (Integer) r[0];
+            if (!chunkRequested[c]) continue;
+            MeshBuilder.Mesh[] ms = (MeshBuilder.Mesh[]) r[1];
+            GxAssets.GpuMesh[] g = new GxAssets.GpuMesh[ms.length];
+            for (int i = 0; i < ms.length; i++) g[i] = ms[i] != null ? GxAssets.fromMeshBuilder(ms[i]) : null;
+            chunkMeshes[c] = g;
+        }
+        int rebuilt = 0;
+        for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
+            int c = cz * C + cx;
+            float dist = rectDist(camX, camZ, cx * cs, cz * cs, (cx + 1) * cs, (cz + 1) * cs);
+            int lod = dist < 140f ? 0 : (dist < 420f ? 1 : (dist < 900f ? 2 : 3));
+            if (chunkLod[c] < 0) lod = Math.max(lod, chunkVbo[c] == 0 && rebuilt > 40 ? 3 : lod);
+            if (lod != chunkLod[c] && (rebuilt < 3 || chunkLod[c] < 0)) {
+                float[] v = t.buildChunkVerts(cx, cz, lod);
+                FloatBuffer fb = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+                fb.put(v).position(0);
+                if (chunkVbo[c] == 0) {
+                    int[] id = new int[1];
+                    GLES30.glGenBuffers(1, id, 0);
+                    chunkVbo[c] = id[0];
+                }
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, chunkVbo[c]);
+                GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, v.length * 4, fb, GLES30.GL_STATIC_DRAW);
+                chunkLod[c] = lod;
+                rebuilt++;
+            }
+            // building detail streaming
+            boolean want = dist < DETAIL_R;
+            if (want && !chunkRequested[c] && (d.cWalls[c].length + d.cSlabs[c].length) > 0) {
+                chunkRequested[c] = true;
+                requests.add(c);
+            } else if (!want && dist > DETAIL_R + 120f && chunkRequested[c]) {
+                freeChunk(c);
+            }
+        }
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0);
+    }
+
+    private static float rectDist(float x, float z, float x0, float z0, float x1, float z1) {
+        float dx = Math.max(Math.max(x0 - x, 0f), x - x1);
+        float dz = Math.max(Math.max(z0 - z, 0f), z - z1);
+        return (float) Math.sqrt(dx * dx + dz * dz);
+    }
+
+    /** AABB vs view-projection frustum (all 8 corners outside one clip plane = culled). */
+    private boolean visible(float[] vp, float x0, float y0, float z0, float x1, float y1, float z1) {
+        for (int plane = 0; plane < 5; plane++) {
+            int out = 0;
+            for (int k = 0; k < 8; k++) {
+                float x = (k & 1) == 0 ? x0 : x1, y = (k & 2) == 0 ? y0 : y1, z = (k & 4) == 0 ? z0 : z1;
+                float cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12];
+                float cy = vp[1] * x + vp[5] * y + vp[9] * z + vp[13];
+                float cz = vp[2] * x + vp[6] * y + vp[10] * z + vp[14];
+                float cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+                float dd;
+                switch (plane) {
+                    case 0: dd = cw + cx; break;
+                    case 1: dd = cw - cx; break;
+                    case 2: dd = cw + cy; break;
+                    case 3: dd = cw - cy; break;
+                    default: dd = cw + cz; break;
+                }
+                if (dd < 0f) out++;
+            }
+            if (out == 8) return false;
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ drawing
+    /** Terrain (main pass only - terrain receives shadows but does not cast them). */
+    public void drawTerrain(float[] vp, float camX, float camZ) {
+        if (map == null || gv.isShadowPass()) return;
+        float cs = t.chunkSize;
+        int prog = gv.progStaticId();
+        int[] u = gv.staticUniforms();
+        GLES30.glUseProgram(prog);
+        GLES30.glUniformMatrix4fv(u[GameView.U_MODEL], 1, false, GameView.IDENTITY, 0);
+        GLES30.glUniform4f(u[GameView.U_TINT], 1f, 1f, 1f, 1f);
+        GLES30.glUniform1f(u[GameView.U_UNLIT], 0f);
+        GLES30.glUniform1f(u[GameView.U_SPEC], 0.04f);
+        GLES30.glUniform1f(u[GameView.U_RIM], 0f);
+        GLES30.glUniform1i(u[GameView.U_MODE], 4);
+        GLES30.glUniform1i(u[GameView.U_INST], 0);
+        GLES30.glUniform1f(u[GameView.U_NRMON], texNrmGrass != 0 && !gv.lowTier() ? 1f : 0f);
+        bindTex(0, texMap);
+        bindTex(2, texDetGrass);
+        bindTex(3, texDetRock);
+        bindTex(4, texNrmGrass);
+        bindTex(5, texNrmRock);
+        for (int i = 0; i < 4; i++) GLES30.glEnableVertexAttribArray(i);
+        GLES30.glDisableVertexAttribArray(4);
+        for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
+            int c = cz * C + cx;
+            if (chunkVbo[c] == 0 || chunkLod[c] < 0) continue;
+            if (cMaxY[c] < -6f) continue; // deep sea chunk fully under the ocean
+            if (!visible(vp, cx * cs, cMinY[c], cz * cs, (cx + 1) * cs, cMaxY[c], (cz + 1) * cs)) continue;
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, chunkVbo[c]);
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 44, 0);
+            GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 44, 12);
+            GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, 44, 24);
+            GLES30.glVertexAttribPointer(3, 2, GLES30.GL_FLOAT, false, 44, 36);
+            int lod = chunkLod[c];
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, lodIbo[lod]);
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, lodIdxCount[lod], GLES30.GL_UNSIGNED_SHORT, 0);
+        }
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0);
+        GLES30.glUniform1f(u[GameView.U_NRMON], 0f);
+        bindTex(0, gv.texWhiteId());
+    }
+
+    private static void bindTex(int unit, int tex) {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+    }
+
+    /** Buildings: detailed chunks near, proxies far. In the shadow pass only chunks near the light focus. */
+    public void drawBuildings(float[] vp, float camX, float camZ, float focusX, float focusZ, float shadowHalf) {
+        if (map == null) return;
+        float cs = t.chunkSize;
+        boolean sp = gv.isShadowPass();
+        int[] u = gv.staticUniforms();
+        for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
+            int c = cz * C + cx;
+            float x0 = cx * cs, z0 = cz * cs, x1 = x0 + cs, z1 = z0 + cs;
+            if (sp) {
+                if (focusX + shadowHalf < x0 || focusX - shadowHalf > x1 || focusZ + shadowHalf < z0 || focusZ - shadowHalf > z1) continue;
+            } else if (!visible(vp, x0, cMinY[c], z0, x1, cMaxY[c] + 12f, z1)) continue;
+            GxAssets.GpuMesh[] ms = chunkMeshes[c];
+            float dist = rectDist(camX, camZ, x0, z0, x1, z1);
+            if (ms != null) {
+                for (int tx = 1; tx < ms.length; tx++) {
+                    if (ms[tx] == null) continue;
+                    float spec = (tx == 3 || tx == 7 || tx == 10) ? 0.35f : (tx == 11 ? 0.25f : 0.12f);
+                    if (!sp) {
+                        boolean nrm = texNrm[tx] != 0 && dist < 90f && !gv.lowTier();
+                        GLES30.glUseProgram(gv.progStaticId());
+                        GLES30.glUniform1f(u[GameView.U_NRMON], nrm ? 1f : 0f);
+                        if (nrm) bindTex(4, texNrm[tx]);
+                    }
+                    gv.drawStaticPublic(ms[tx], gv.worldTex(tx), GameView.IDENTITY, 1f, 1f, 1f, 1f, 0f, spec, 0f, 0);
+                }
+                if (!sp) GLES30.glUniform1f(u[GameView.U_NRMON], 0f);
+            } else if (!sp && proxy[c] != null) {
+                gv.drawStaticPublic(proxy[c], gv.texWhiteId(), GameView.IDENTITY, 1f, 1f, 1f, 1f, 0f, 0.05f, 0f, 0);
+            }
+        }
+    }
+
+    /** GPU-instanced vegetation and rocks. */
+    public void drawVegetation(float[] vp, float camX, float camZ, float focusX, float focusZ, float shadowHalf) {
+        if (map == null) return;
+        float cs = t.chunkSize;
+        boolean sp = gv.isShadowPass();
+        for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
+            int c = cz * C + cx;
+            float x0 = cx * cs, z0 = cz * cs, x1 = x0 + cs, z1 = z0 + cs;
+            float dist = rectDist(camX, camZ, x0, z0, x1, z1);
+            if (sp) {
+                if (focusX + shadowHalf < x0 || focusX - shadowHalf > x1 || focusZ + shadowHalf < z0 || focusZ - shadowHalf > z1) continue;
+            } else {
+                if (dist > VEG_FAR_R) continue;
+                if (!visible(vp, x0, cMinY[c], z0, x1, cMaxY[c] + 14f, z1)) continue;
+            }
+            boolean full = dist < FULL_TREE_R;
+            if (nBroad[c] > 0) drawInstanced(full ? treeFull : treeLow, instBroad[c], nBroad[c], 3, 0.08f);
+            if (nPine[c] > 0) drawInstanced(full ? pineFull : pineLow, instPine[c], nPine[c], 3, 0.06f);
+            if (nRock[c] > 0 && (sp || dist < 600f)) drawInstanced(rockMesh, instRock[c], nRock[c], 0, 0.1f);
+        }
+    }
+
+    private void drawInstanced(GxAssets.GpuMesh m, int instVbo, int count, int mode, float spec) {
+        if (m == null || instVbo == 0) return;
+        boolean sp = gv.isShadowPass();
+        if (sp) {
+            GLES30.glUseProgram(gv.progDepthStaticId());
+            GLES30.glUniform1i(gv.depthInstLoc(), 1);
+            GLES30.glUniformMatrix4fv(gv.depthLightVPLoc(), 1, false, gv.lightVPMat(), 0);
+        } else {
+            int[] u = gv.staticUniforms();
+            GLES30.glUseProgram(gv.progStaticId());
+            GLES30.glUniform1i(u[GameView.U_INST], 1);
+            GLES30.glUniformMatrix4fv(u[GameView.U_MODEL], 1, false, GameView.IDENTITY, 0);
+            GLES30.glUniform4f(u[GameView.U_TINT], 1f, 1f, 1f, 1f);
+            GLES30.glUniform1f(u[GameView.U_UNLIT], 0f);
+            GLES30.glUniform1f(u[GameView.U_SPEC], spec);
+            GLES30.glUniform1f(u[GameView.U_RIM], 0.12f);
+            GLES30.glUniform1i(u[GameView.U_MODE], mode);
+            bindTex(0, gv.texWhiteId());
+        }
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, m.vbo);
+        GLES30.glEnableVertexAttribArray(0);
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 44, 0);
+        if (!sp) {
+            for (int i = 1; i < 4; i++) GLES30.glEnableVertexAttribArray(i);
+            GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 44, 12);
+            GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, 44, 24);
+            GLES30.glVertexAttribPointer(3, 2, GLES30.GL_FLOAT, false, 44, 36);
+        } else {
+            for (int i = 1; i < 4; i++) GLES30.glDisableVertexAttribArray(i);
+        }
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instVbo);
+        GLES30.glEnableVertexAttribArray(4);
+        GLES30.glVertexAttribPointer(4, 4, GLES30.GL_FLOAT, false, 16, 0);
+        GLES30.glVertexAttribDivisor(4, 1);
+        GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLES, 0, m.vertexCount, count);
+        GLES30.glVertexAttribDivisor(4, 0);
+        GLES30.glDisableVertexAttribArray(4);
+        if (sp) GLES30.glUniform1i(gv.depthInstLoc(), 0);
+        else GLES30.glUniform1i(gv.staticUniforms()[GameView.U_INST], 0);
+    }
+
+    // ------------------------------------------------------------------ procedural props (low-poly, art-directed)
+    private static void buildPine(MeshBuilder mb, boolean low) {
+        int seg = low ? 5 : 9;
+        mb.addCylinderY(0f, 0f, 0f, 0.16f, 0.11f, 2.4f, seg, 0.36f, 0.25f, 0.17f);
+        float[][] tiers = low ? new float[][]{{1.6f, 2.0f, 4.2f}, {3.6f, 1.4f, 3.4f}} :
+                new float[][]{{1.4f, 2.3f, 3.0f}, {2.8f, 1.95f, 2.8f}, {4.1f, 1.55f, 2.5f}, {5.3f, 1.12f, 2.2f}, {6.4f, 0.7f, 1.8f}};
+        for (int i = 0; i < tiers.length; i++) {
+            float y = tiers[i][0], r = tiers[i][1], h = tiers[i][2];
+            float shade = 0.82f + i * 0.05f;
+            cone(mb, 0f, y, 0f, r, h, seg + (low ? 0 : 2), 0.16f * shade, 0.36f * shade, 0.17f * shade, i * 0.7f);
+        }
+    }
+
+    private static void buildBroadLow(MeshBuilder mb) {
+        mb.addCylinderY(0f, 0f, 0f, 0.2f, 0.14f, 2.6f, 5, 0.38f, 0.28f, 0.18f);
+        mb.addEllipsoid(0f, 3.9f, 0f, 2.4f, 2.0f, 2.4f, 7, 10, 0.26f, 0.45f, 0.18f);
+        mb.addEllipsoid(0.7f, 4.9f, 0.3f, 1.5f, 1.3f, 1.5f, 7, 10, 0.30f, 0.50f, 0.20f);
+    }
+
+    private static void buildRock(MeshBuilder mb) {
+        // faceted boulder: perturbed ellipsoid shells
+        mb.addEllipsoid(0f, 0.35f, 0f, 1.2f, 0.85f, 1.0f, 7, 10, 0.50f, 0.49f, 0.46f);
+        mb.addEllipsoid(0.45f, 0.65f, -0.2f, 0.7f, 0.6f, 0.75f, 7, 10, 0.56f, 0.55f, 0.52f);
+        mb.addEllipsoid(-0.5f, 0.25f, 0.35f, 0.65f, 0.45f, 0.6f, 7, 10, 0.46f, 0.45f, 0.42f);
+    }
+
+    /** Cone with a slight twist per tier so stacked pine tiers do not line up. */
+    private static void cone(MeshBuilder mb, float cx, float y, float cz, float r, float h, int seg, float cr, float cg, float cb, float twist) {
+        for (int i = 0; i < seg; i++) {
+            float a0 = (float) (i * Math.PI * 2 / seg) + twist, a1 = (float) ((i + 1) * Math.PI * 2 / seg) + twist;
+            float x0 = cx + (float) Math.sin(a0) * r, z0 = cz + (float) Math.cos(a0) * r;
+            float x1 = cx + (float) Math.sin(a1) * r, z1 = cz + (float) Math.cos(a1) * r;
+            float am = (a0 + a1) * 0.5f;
+            float nx = (float) Math.sin(am) * h, ny = r, nz = (float) Math.cos(am) * h;
+            float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            nx /= nl; ny /= nl; nz /= nl;
+            float dark = 0.86f + 0.14f * (float) Math.abs(Math.sin(am * 3f));
+            mb.vert(x0, y, z0, nx, ny, nz, cr * dark, cg * dark, cb * dark, 0f, 0f);
+            mb.vert(x1, y, z1, nx, ny, nz, cr * dark, cg * dark, cb * dark, 1f, 0f);
+            mb.vert(cx, y + h, cz, nx, ny, nz, cr * 1.15f, cg * 1.15f, cb * 1.1f, 0.5f, 1f);
+            // underside
+            mb.vert(x1, y, z1, 0f, -1f, 0f, cr * 0.55f, cg * 0.55f, cb * 0.55f, 0f, 0f);
+            mb.vert(x0, y, z0, 0f, -1f, 0f, cr * 0.55f, cg * 0.55f, cb * 0.55f, 1f, 0f);
+            mb.vert(cx, y + h * 0.12f, cz, 0f, -1f, 0f, cr * 0.5f, cg * 0.5f, cb * 0.5f, 0.5f, 1f);
+        }
+    }
+
+    /** C-130-style cargo plane, ~30 m wingspan, nose toward +Z. */
+    private static MeshBuilder.Mesh buildPlane() {
+        MeshBuilder mb = new MeshBuilder();
+        float gr = 0.46f, gg = 0.50f, gb = 0.44f;     // olive grey
+        mb.addCylinderZ(0f, 0f, -11f, 1.75f, 19f, 14, gr, gg, gb);              // fuselage
+        mb.addEllipsoid(0f, -0.1f, 8.4f, 1.75f, 1.65f, 2.6f, 7, 10, gr, gg, gb);        // nose
+        mb.addEllipsoid(0f, 0.55f, 8.9f, 1.0f, 0.55f, 1.2f, 7, 10, 0.12f, 0.16f, 0.2f); // cockpit glass
+        mb.addEllipsoid(0f, 0.45f, -12.4f, 1.62f, 1.55f, 5.2f, 8, 12, gr, gg, gb); // tail cone
+        mb.addBox(0f, 1.75f, 1.2f, 31f, 0.42f, 3.6f, gr * 0.95f, gg * 0.95f, gb * 0.95f);       // wing
+        mb.addBox(0f, 3.6f, -15.8f, 0.4f, 5.2f, 3.4f, gr, gg, gb);              // fin
+        mb.addBox(0f, 1.4f, -16.2f, 11f, 0.3f, 2.6f, gr, gg, gb);               // tailplane
+        float[] ex = {-10.5f, -5.4f, 5.4f, 10.5f};
+        for (float x : ex) {
+            mb.addCylinderZ(x, 1.3f, -0.6f, 0.6f, 4.4f, 10, 0.36f, 0.38f, 0.36f);
+            mb.addEllipsoid(x, 1.3f, 3.9f, 0.4f, 0.4f, 0.4f, 7, 10, 0.2f, 0.2f, 0.2f);
+        }
+        mb.addBox(0f, -1.55f, -1f, 3.4f, 0.5f, 7f, 0.38f, 0.40f, 0.36f);         // gear pods
+        // GX stripe
+        mb.addBox(0f, 0.2f, 2.5f, 3.56f, 0.32f, 4f, 0.85f, 0.18f, 0.12f);
+        return mb.build();
+    }
+
+    /** Square-ish ram-air canopy (centre at origin, lines down to the jumper at y = -5). */
+    private static MeshBuilder.Mesh buildChute() {
+        MeshBuilder mb = new MeshBuilder();
+        int cells = 9;
+        float span = 7.2f, chord = 2.8f;
+        for (int i = 0; i < cells; i++) {
+            float u0 = i / (float) cells - 0.5f, u1 = (i + 1) / (float) cells - 0.5f;
+            float a0 = u0 * 1.6f, a1 = u1 * 1.6f;
+            float x0 = (float) Math.sin(a0) * span * 0.62f, y0 = (float) Math.cos(a0) * 1.6f - 1.6f;
+            float x1 = (float) Math.sin(a1) * span * 0.62f, y1 = (float) Math.cos(a1) * 1.6f - 1.6f;
+            boolean red = (i % 2) == 0;
+            float r = red ? 0.92f : 0.97f, g = red ? 0.22f : 0.86f, b = red ? 0.12f : 0.24f;
+            float nx = (float) Math.sin((a0 + a1) * 0.5f), ny = (float) Math.cos((a0 + a1) * 0.5f);
+            mb.quad(x0, y0 + 0.3f, -chord * 0.5f, 0f, 0f,
+                    x1, y1 + 0.3f, -chord * 0.5f, 1f, 0f,
+                    x1, y1 + 0.3f, chord * 0.5f, 1f, 1f,
+                    x0, y0 + 0.3f, chord * 0.5f, 0f, 1f,
+                    nx, ny, 0f, r, g, b);
+            mb.quad(x0, y0, chord * 0.5f, 0f, 0f,
+                    x1, y1, chord * 0.5f, 1f, 0f,
+                    x1, y1, -chord * 0.5f, 1f, 1f,
+                    x0, y0, -chord * 0.5f, 0f, 1f,
+                    -nx, -ny, 0f, r * 0.7f, g * 0.7f, b * 0.7f);
+            // suspension lines (thin boxes) every other cell
+            if (i % 2 == 0) {
+                float lx = (x0 + x1) * 0.5f, ly = (y0 + y1) * 0.5f;
+                float mx = lx * 0.5f, my = (ly - 5f) * 0.5f;
+                float len = (float) Math.sqrt(lx * lx + (ly + 5f) * (ly + 5f));
+                MeshBuilder tmp = mb;
+                tmp.addBox(mx * 0.9f, my, 0f, 0.025f, len, 0.025f, 0.2f, 0.2f, 0.2f);
+            }
+        }
+        return mb.build();
+    }
+
+    private static MeshBuilder.Mesh buildAirCrate() {
+        MeshBuilder mb = new MeshBuilder();
+        mb.addBox(0f, 0.55f, 0f, 1.5f, 1.1f, 1.5f, 0.86f, 0.56f, 0.14f);
+        mb.addBox(0f, 0.55f, 0f, 1.56f, 0.18f, 1.56f, 0.22f, 0.22f, 0.24f);
+        mb.addBox(0f, 0.55f, 0f, 0.18f, 1.14f, 1.56f, 0.22f, 0.22f, 0.24f);
+        mb.addBox(0f, 0.55f, 0f, 1.56f, 1.14f, 0.18f, 0.22f, 0.22f, 0.24f);
+        mb.addBox(0f, 1.12f, 0f, 0.9f, 0.06f, 0.9f, 0.95f, 0.15f, 0.1f);
+        return mb.build();
+    }
+
+    /** One 0.75 m Minecraft-style block of the 4x3 shield wall; the front face shows its slice of "GX STUDIO". */
+    private static MeshBuilder.Mesh buildShieldBlock(int col, int row) {
+        MeshBuilder mb = new MeshBuilder();
+        float s = 0.75f, h = s * 0.5f;
+        float cx = -1.5f + s * (col + 0.5f), cy = s * (row + 0.5f), cz = 0f;
+        // front face (-Z faces the deployer since wall yaw = player yaw + PI): text atlas region v in [0, 0.5]
+        float u0 = col / 4f, u1 = (col + 1) / 4f, v0 = 0.5f * (1f - (row + 1) / 3f), v1 = 0.5f * (1f - row / 3f);
+        // +Z viewer sees -X on the left: column order = col, block left edge (x-h) = u0
+        mb.quad(cx + h, cy - h, cz + h, u1, v1, cx - h, cy - h, cz + h, u0, v1, cx - h, cy + h, cz + h, u0, v0, cx + h, cy + h, cz + h, u1, v0, 0f, 0f, 1f, 1f, 1f, 1f);
+        // -Z viewer sees +X on the left: column order = 3-col, block left edge (x+h) = (3-col)/4
+        float w0 = (3 - col) / 4f, w1 = (4 - col) / 4f;
+        mb.quad(cx - h, cy - h, cz - h, w1, v1, cx + h, cy - h, cz - h, w0, v1, cx + h, cy + h, cz - h, w0, v0, cx - h, cy + h, cz - h, w1, v0, 0f, 0f, -1f, 1f, 1f, 1f);
+        // plain stone faces: v in [0.5, 1]
+        mb.quad(cx + h, cy - h, cz - h, 0f, 1f, cx + h, cy - h, cz + h, 1f, 1f, cx + h, cy + h, cz + h, 1f, 0.5f, cx + h, cy + h, cz - h, 0f, 0.5f, 1f, 0f, 0f, 0.9f, 0.9f, 0.9f);
+        mb.quad(cx - h, cy - h, cz + h, 0f, 1f, cx - h, cy - h, cz - h, 1f, 1f, cx - h, cy + h, cz - h, 1f, 0.5f, cx - h, cy + h, cz + h, 0f, 0.5f, -1f, 0f, 0f, 0.9f, 0.9f, 0.9f);
+        mb.quad(cx - h, cy + h, cz - h, 0f, 1f, cx + h, cy + h, cz - h, 1f, 1f, cx + h, cy + h, cz + h, 1f, 0.5f, cx - h, cy + h, cz + h, 0f, 0.5f, 0f, 1f, 0f, 1f, 1f, 1f);
+        mb.quad(cx - h, cy - h, cz + h, 0f, 1f, cx + h, cy - h, cz + h, 1f, 1f, cx + h, cy - h, cz - h, 1f, 0.5f, cx - h, cy - h, cz - h, 0f, 0.5f, 0f, -1f, 0f, 0.6f, 0.6f, 0.6f);
+        return mb.build();
+    }
+
+    /** 512x512 atlas: top half = dark stone wall with glowing "GX STUDIO", bottom half = stone block tile. */
+    private static int makeShieldTexture() {
+        Bitmap bmp = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        java.util.Random r = new java.util.Random(7);
+        Paint p = new Paint();
+        // pixel-art stone: 16px cells, Minecraft-like noise
+        for (int y = 0; y < 512; y += 8) for (int x = 0; x < 512; x += 8) {
+            int v = 70 + r.nextInt(46);
+            boolean top = y < 256;
+            int rr = top ? (int) (v * 0.80f) : v, gg = top ? (int) (v * 0.78f) : v, bb = top ? (int) (v * 0.86f) : (int) (v * 1.03f);
+            p.setColor(Color.rgb(Math.min(255, rr), Math.min(255, gg), Math.min(255, bb)));
+            cv.drawRect(x, y, x + 8, y + 8, p);
+        }
+        // block seams (4x3 grid on the top half, single block on the bottom)
+        p.setColor(Color.rgb(28, 26, 30));
+        for (int c = 0; c <= 4; c++) cv.drawRect(c * 128 - 3, 0, c * 128 + 3, 256, p);
+        for (int rw = 0; rw <= 3; rw++) cv.drawRect(0, rw * 85.33f - 3, 512, rw * 85.33f + 3, p);
+        cv.drawRect(0, 256, 512, 262, p);
+        cv.drawRect(0, 506, 512, 512, p);
+        cv.drawRect(0, 256, 6, 512, p);
+        cv.drawRect(506, 256, 512, 512, p);
+        // cracks with ember glow
+        Paint crack = new Paint(Paint.ANTI_ALIAS_FLAG);
+        crack.setStrokeWidth(3f);
+        crack.setColor(Color.rgb(255, 90, 30));
+        for (int k = 0; k < 14; k++) {
+            float x = r.nextInt(512), y = r.nextInt(240);
+            for (int s = 0; s < 4; s++) {
+                float nx = x + r.nextInt(40) - 20, ny = y + r.nextInt(30);
+                cv.drawLine(x, y, nx, ny, crack);
+                x = nx; y = ny;
+            }
+        }
+        // GX STUDIO lettering: blocky font, red-orange glow, carved shadow
+        Paint t = new Paint(Paint.ANTI_ALIAS_FLAG);
+        t.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        t.setTextAlign(Paint.Align.CENTER);
+        t.setTextSize(118f);
+        t.setColor(Color.rgb(15, 10, 10));
+        cv.drawText("GX", 256 + 5, 112 + 5, t);
+        t.setShadowLayer(18f, 0f, 0f, Color.rgb(255, 60, 10));
+        t.setShader(new LinearGradient(0, 20, 0, 115, Color.rgb(255, 214, 90), Color.rgb(230, 40, 20), Shader.TileMode.CLAMP));
+        cv.drawText("GX", 256, 112, t);
+        t.setShader(null);
+        t.setTextSize(70f);
+        t.clearShadowLayer();
+        t.setColor(Color.rgb(15, 10, 10));
+        cv.drawText("STUDIO", 256 + 4, 205 + 4, t);
+        t.setShadowLayer(14f, 0f, 0f, Color.rgb(255, 70, 20));
+        t.setShader(new LinearGradient(0, 150, 0, 210, Color.rgb(255, 230, 140), Color.rgb(255, 80, 30), Shader.TileMode.CLAMP));
+        cv.drawText("STUDIO", 256, 205, t);
+        int[] id = new int[1];
+        GLES30.glGenTextures(1, id, 0);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id[0]);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0);
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+        bmp.recycle();
+        return id[0];
+    }
+}

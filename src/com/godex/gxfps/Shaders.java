@@ -30,7 +30,22 @@ public final class Shaders {
             "uniform float uShadowTexel;\n" +
             "uniform int uMode;\n" +
             "uniform vec3 uFogCol;\n" +
+            "uniform sampler2D uDet0;\n" +      // terrain grass detail
+            "uniform sampler2D uDet1;\n" +      // terrain rock detail
+            "uniform sampler2D uNrm;\n" +       // normal map (building tex / terrain grass)
+            "uniform sampler2D uNrm1;\n" +      // terrain rock normal
+            "uniform float uNrmOn;\n" +
+            "uniform vec2 uFogParams;\n" +      // x = start (m), y = density
             "out vec4 fragColor;\n" +
+            "vec3 perturb(vec3 N, vec3 p, vec2 uv, vec3 tn) {\n" +
+            "  vec3 dp1 = dFdx(p), dp2 = dFdy(p);\n" +
+            "  vec2 du1 = dFdx(uv), du2 = dFdy(uv);\n" +
+            "  vec3 dp2p = cross(dp2, N), dp1p = cross(N, dp1);\n" +
+            "  vec3 T = dp2p * du1.x + dp1p * du2.x;\n" +
+            "  vec3 B = dp2p * du1.y + dp1p * du2.y;\n" +
+            "  float im = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12));\n" +
+            "  return normalize(mat3(T * im, B * im, N) * tn);\n" +
+            "}\n" +
             "vec3 aces(vec3 x) {\n" +
             "  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);\n" +
             "}\n" +
@@ -51,10 +66,40 @@ public final class Shaders {
             "  vec4 tex = texture(uTex, vUV);\n" +
             "  float alpha = tex.a * uTint.a;\n" +
             "  if (alpha < 0.03) discard;\n" +
-            "  vec3 base = tex.rgb * vColor * uTint.rgb;\n" +
-            "  vec3 albedo = pow(max(base, vec3(0.0)), vec3(2.2));\n" +
             "  vec3 N = normalize(vNormal);\n" +
-            "  if (!gl_FrontFacing && uMode != 1) N = -N;\n" +
+            "  float camD = length(uCamPos - vWorld);\n" +
+            "  vec3 base;\n" +
+            "  if (uMode == 4) {\n" +
+            // terrain: macro colour map x tiled detail (grass/rock by slope), detail fades with distance
+            "    float rockW = smoothstep(0.80, 0.62, N.y);\n" +
+            "    vec2 tuv = vWorld.xz * 0.21;\n" +
+            "    vec2 ruv = vWorld.xz * 0.12 + vec2(vWorld.y * 0.11, 0.0);\n" +
+            "    float fade = clamp(1.0 - camD / 160.0, 0.0, 1.0);\n" +
+            "    vec3 dg = texture(uDet0, tuv).rgb * 2.0;\n" +
+            "    vec3 dg2 = texture(uDet0, tuv * 0.13).rgb * 2.0;\n" +
+            "    vec3 dr = texture(uDet1, ruv).rgb * 2.0;\n" +
+            "    vec3 det = mix(dg * mix(vec3(1.0), dg2, 0.45), dr, rockW);\n" +
+            "    vec3 farDet = mix(dg2, vec3(1.0), 0.35);\n" +
+            "    vec3 macro = tex.rgb * mix(vec3(1.0), vec3(0.78, 0.74, 0.70), rockW * 0.6);\n" +
+            "    base = macro * mix(farDet, det, fade) * vColor;\n" +
+            "    if (uNrmOn > 0.5 && fade > 0.0) {\n" +
+            "      vec3 tn = mix(texture(uNrm, tuv).xyz, texture(uNrm1, ruv).xyz, rockW) * 2.0 - 1.0;\n" +
+            "      tn.xy *= 0.9 * fade;\n" +
+            "      N = normalize(N + vec3(1.0, 0.0, 0.0) * tn.x + vec3(0.0, 0.0, 1.0) * tn.y * -1.0);\n" +
+            "    }\n" +
+            "  } else {\n" +
+            "    base = tex.rgb * vColor * uTint.rgb;\n" +
+            "    if (uNrmOn > 0.5 && camD < 70.0) {\n" +
+            "      vec3 tn = texture(uNrm, vUV).xyz * 2.0 - 1.0;\n" +
+            "      tn.xy *= 1.0 - camD / 70.0;\n" +
+            "      tn.y = -tn.y;\n" +
+            "      vec3 Nf = gl_FrontFacing ? N : -N;\n" +
+            "      N = perturb(Nf, vWorld, vUV, normalize(tn));\n" +
+            "      if (!gl_FrontFacing) N = -N;\n" +
+            "    }\n" +
+            "  }\n" +
+            "  vec3 albedo = pow(max(base, vec3(0.0)), vec3(2.2));\n" +
+            "  if (!gl_FrontFacing && uMode != 1 && uMode != 4) N = -N;\n" +
             "  vec3 V = normalize(uCamPos - vWorld);\n" +
             "  float ndl = max(dot(N, uSunDir), 0.0);\n" +
             "  if (uMode == 1) ndl = 0.45 + 0.55 * ndl;\n" +
@@ -74,10 +119,11 @@ public final class Shaders {
             "    col += sunC * pow(max(dot(reflect(-V, N), uSunDir), 0.0), 220.0) * 2.2 * sh;\n" +
             "  }\n" +
             "  col = mix(col, albedo * 1.7, uUnlit);\n" +
-            "  float dist = length(uCamPos - vWorld);\n" +
-            "  float fog = 1.0 - exp(-max(dist - 32.0, 0.0) * 0.011);\n" +
+            "  float fog = 1.0 - exp(-max(camD - uFogParams.x, 0.0) * uFogParams.y);\n" +
+            // height fog: thinner high up (plane / hills look across the island)
+            "  fog *= clamp(1.15 - max(vWorld.y, 0.0) * 0.0035, 0.35, 1.0);\n" +
             "  vec3 fogLin = pow(uFogCol, vec3(2.2)) * 1.35;\n" +
-            "  col = mix(col, fogLin, clamp(fog, 0.0, 0.92) * (1.0 - uUnlit * 0.6));\n" +
+            "  col = mix(col, fogLin, clamp(fog, 0.0, 0.94) * (1.0 - uUnlit * 0.6));\n" +
             "  col = aces(col * 1.02);\n" +
             "  col = pow(col, vec3(1.0 / 2.2));\n" +
             "  fragColor = vec4(col, alpha);\n" +
@@ -95,14 +141,28 @@ public final class Shaders {
             "layout(location = 1) in vec3 aNormal;\n" +
             "layout(location = 2) in vec3 aColor;\n" +
             "layout(location = 3) in vec2 aUV;\n" +
+            "layout(location = 4) in vec4 aInst;\n" +
+            "uniform int uInst;\n" +
             "out vec3 vWorld;\n" +
             "out vec3 vNormal;\n" +
             "out vec3 vColor;\n" +
             "out vec2 vUV;\n" +
             "out vec4 vShadow;\n" +
             "void main() {\n" +
-            "  vec4 wp = uModel * vec4(aPos, 1.0);\n" +
-            "  vec3 n = mat3(uModel) * aNormal;\n" +
+            "  vec4 wp;\n" +
+            "  vec3 n;\n" +
+            "  vec3 origin = uModel[3].xyz;\n" +
+            "  if (uInst == 1) {\n" +
+            "    float a = fract(sin(dot(aInst.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;\n" +
+            "    float c = cos(a), s = sin(a);\n" +
+            "    vec3 lp = aPos * aInst.w;\n" +
+            "    wp = vec4(c * lp.x + s * lp.z + aInst.x, lp.y + aInst.y, -s * lp.x + c * lp.z + aInst.z, 1.0);\n" +
+            "    n = vec3(c * aNormal.x + s * aNormal.z, aNormal.y, -s * aNormal.x + c * aNormal.z);\n" +
+            "    origin = aInst.xyz;\n" +
+            "  } else {\n" +
+            "    wp = uModel * vec4(aPos, 1.0);\n" +
+            "    n = mat3(uModel) * aNormal;\n" +
+            "  }\n" +
             "  vec2 uv = aUV;\n" +
             "  if (uMode == 1) {\n" +
             "    float w = aUV.y * aUV.y;\n" +
@@ -112,8 +172,8 @@ public final class Shaders {
             "  } else if (uMode == 3) {\n" +
             "    float h = max(aPos.y - 1.0, 0.0);\n" +
             "    float s = h * h * 0.009;\n" +
-            "    wp.x += sin(uTime * 1.25 + uModel[3].x * 0.31) * s;\n" +
-            "    wp.z += cos(uTime * 1.05 + uModel[3].z * 0.27) * s * 0.7;\n" +
+            "    wp.x += sin(uTime * 1.25 + origin.x * 0.31) * s;\n" +
+            "    wp.z += cos(uTime * 1.05 + origin.z * 0.27) * s * 0.7;\n" +
             "  } else if (uMode == 2) {\n" +
             "    float a1 = wp.x * 0.33 + uTime * 1.15;\n" +
             "    float a2 = wp.z * 0.47 - uTime * 1.55;\n" +
@@ -176,9 +236,18 @@ public final class Shaders {
             "#version 300 es\n" +
             "uniform mat4 uLightVP;\n" +
             "uniform mat4 uModel;\n" +
+            "uniform int uInst;\n" +
             "layout(location = 0) in vec3 aPos;\n" +
+            "layout(location = 4) in vec4 aInst;\n" +
             "void main() {\n" +
-            "  gl_Position = uLightVP * (uModel * vec4(aPos, 1.0));\n" +
+            "  if (uInst == 1) {\n" +
+            "    float a = fract(sin(dot(aInst.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;\n" +
+            "    float c = cos(a), s = sin(a);\n" +
+            "    vec3 lp = aPos * aInst.w;\n" +
+            "    gl_Position = uLightVP * vec4(c * lp.x + s * lp.z + aInst.x, lp.y + aInst.y, -s * lp.x + c * lp.z + aInst.z, 1.0);\n" +
+            "  } else {\n" +
+            "    gl_Position = uLightVP * (uModel * vec4(aPos, 1.0));\n" +
+            "  }\n" +
             "}\n";
 
     public static final String DEPTH_SKIN_VS =
