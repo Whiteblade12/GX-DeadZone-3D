@@ -275,7 +275,7 @@ def decimate_to(ob, target, merge=0.0, protect=None):
         md = ob.modifiers.new("dec", "DECIMATE"); md.ratio = max(0.02, target / cur); md.use_collapse_triangulate = True
         if protect and protect in ob.vertex_groups:
             # weight-0 (after invert) vertices are expensive to collapse -> the face keeps its detail
-            md.vertex_group = protect; md.invert_vertex_group = True; md.vertex_group_factor = 2.5
+            md.vertex_group = protect; md.invert_vertex_group = True; md.vertex_group_factor = 6.0
         eval_to_mesh(ob)
         if tri_count(ob) >= cur * 0.97:
             md = ob.modifiers.new("dec", "DECIMATE"); md.decimate_type = "UNSUBDIV"; md.iterations = 1
@@ -466,47 +466,56 @@ def make_vest(suit, coll, color, rig, pack):
 
 # ------------------------------------------------------------------------------------------------ finger grip
 def curl_fingers(rig):
+    """v10.2 (rev 3): relaxed natural half-grip. Each finger joint is flexed about its OWN local X axis and the sign
+    is measured per joint (the one that moves the fingertip toward the palm side) - no guessed world axes, so no
+    sideways-bent or backwards fingers. Moderate angles keep the fingers readable (no fused fist / mitten blob)."""
     bpy.context.view_layer.objects.active = rig
     bpy.ops.object.mode_set(mode="POSE")
-    def tip(name):
-        bpy.context.view_layer.update()
-        pb = rig.pose.bones[name]; return (rig.matrix_world @ pb.tail).copy()
-    for side, sgn in (("Left", 1.0), ("Right", -1.0)):
-        hand = rig.pose.bones["mixamorig:%sHand" % side]
-        # pick curl sign: fingertips move toward the body midline (palms face the thighs in the A-pose)
-        best = None
-        for s in (1.0, -1.0):
-            for f in ("Index", "Middle", "Ring", "Pinky"):
-                for j in (1, 2, 3):
-                    pb = rig.pose.bones["mixamorig:%sHand%s%d" % (side, f, j)]; pb.rotation_mode = "XYZ"
-                    pb.rotation_euler = (0, 0, 0)
-            t0 = tip("mixamorig:%sHandMiddle3" % side)
-            for f in ("Index", "Middle", "Ring", "Pinky"):
-                for j, a in ((1, 1.15), (2, 1.35), (3, 1.05)):
-                    rig.pose.bones["mixamorig:%sHand%s%d" % (side, f, j)].rotation_euler = (s * a, 0, 0)
-            t1 = tip("mixamorig:%sHandMiddle3" % side)
-            gain = (abs(t0.x) - abs(t1.x))
-            if best is None or gain > best[0]: best = (gain, s)
-        s = best[1]
-        for f in ("Index", "Middle", "Ring", "Pinky"):
-            for j, a in ((1, 1.15), (2, 1.35), (3, 1.05)):
-                rig.pose.bones["mixamorig:%sHand%s%d" % (side, f, j)].rotation_euler = (s * a, 0, 0)
-        # thumb: choose axis/sign that brings the tip closest to the curled middle finger
-        target = tip("mixamorig:%sHandIndex2" % side)
-        bestT = None
-        for ax in (0, 2):
-            for s2 in (1.0, -1.0):
-                for j, a in ((1, 0.35), (2, 0.5), (3, 0.45)):
-                    pb = rig.pose.bones["mixamorig:%sHandThumb%d" % (side, j)]; pb.rotation_mode = "XYZ"
-                    e = [0.0, 0.0, 0.0]; e[ax] = s2 * a; pb.rotation_euler = e
-                d = (tip("mixamorig:%sHandThumb3" % side) - target).length
-                if bestT is None or d < bestT[0]: bestT = (d, ax, s2)
-        for j, a in ((1, 0.35), (2, 0.5), (3, 0.45)):
-            e = [0.0, 0.0, 0.0]; e[bestT[1]] = bestT[2] * a
-            rig.pose.bones["mixamorig:%sHandThumb%d" % (side, j)].rotation_euler = e
-        print("  curl", side, "sign", s, "thumb", bestT)
+    P = rig.pose.bones
+    upd = bpy.context.view_layer.update
+    GRIP = {"Index": (0.30, 0.42, 0.28), "Middle": (0.42, 0.55, 0.34), "Ring": (0.50, 0.62, 0.38), "Pinky": (0.58, 0.68, 0.42)}
+    for side in ("Left", "Right"):
+        pre = "mixamorig:%sHand" % side
+        for bn in P:
+            if bn.name.startswith(pre) and bn.name != pre:
+                bn.rotation_mode = "XYZ"; bn.rotation_euler = (0, 0, 0)
+        upd()
+        hand = P[pre]
+        d = (P[pre + "Middle1"].head - hand.head).normalized()
+        a = (P[pre + "Index1"].head - P[pre + "Pinky1"].head).normalized()
+        n = d.cross(a).normalized()
+        if n.x * hand.head.x > 0: n = -n          # palms face the thighs in the A-pose -> palm normal toward midline
+        log = []
+        for f, angs in GRIP.items():
+            tipb = P["%s%s3" % (pre, f)]
+            for j, ang in zip((1, 2, 3), angs):
+                pb = P["%s%s%d" % (pre, f, j)]
+                best = None
+                for ax in (0, 2):
+                    for sg in (1.0, -1.0):
+                        e = [0.0, 0.0, 0.0]; e[ax] = sg * ang; pb.rotation_euler = e; upd()
+                        v = tipb.tail - pb.head
+                        # toward the palm, and staying in the finger's plane (penalise sideways swing along a)
+                        score = v.dot(n) - 0.6 * abs(v.dot(a) - (tipb.tail - pb.head).dot(a) * 0)
+                        lat = abs((tipb.tail - P["%s%s1" % (pre, f)].head).dot(a))
+                        score = v.dot(n) - 0.8 * lat
+                        if best is None or score > best[0]: best = (score, ax, sg)
+                e = [0.0, 0.0, 0.0]; e[best[1]] = best[2] * ang; pb.rotation_euler = e; upd()
+                log.append("%s%d:%s%s" % (f[0], j, "+-"[best[2] < 0], "XZ"[best[1] // 2]))
+        # thumb: light opposition toward the index middle joint (measured axis + sign per joint)
+        target = P[pre + "Index2"].head.copy()
+        for j, ang in ((1, 0.18), (2, 0.22), (3, 0.18)):
+            pb = P["%sThumb%d" % (pre, j)]
+            best = None
+            for ax in (0, 1, 2):
+                for sg in (1.0, -1.0):
+                    e = [0.0, 0.0, 0.0]; e[ax] = sg * ang; pb.rotation_euler = e; upd()
+                    dist = (P[pre + "Thumb3"].tail - target).length
+                    if best is None or dist < best[0]: best = (dist, ax, sg)
+            e = [0.0, 0.0, 0.0]; e[best[1]] = best[2] * ang; pb.rotation_euler = e; upd()
+        print("  grip", side, " ".join(log))
     bpy.ops.object.mode_set(mode="OBJECT")
-    bpy.context.view_layer.update()
+    upd()
 
 # ------------------------------------------------------------------------------------------------ export
 def map22(name):
@@ -559,8 +568,8 @@ def export_npz(ob, rig, path):
     return len(pos), len(idx)
 
 # ------------------------------------------------------------------------------------------------ build one
-BUDGET = {"body": 6200, "fedora01": 700, "suit": 3800, "helmet": 1000, "boots": 800, "hair": 1000, "eyes": 200,
-          "gloves": 500, "turban": 1100, "vest": 1100, "beard": 700, "moustache": 200, "shemagh": 720, "beret": 500}
+BUDGET = {"body": 7600, "fedora01": 700, "suit": 3800, "helmet": 1000, "boots": 800, "hair": 1000, "eyes": 200,
+          "gloves": 1600, "turban": 1100, "vest": 1100, "beard": 700, "moustache": 200, "shemagh": 720, "beret": 500}
 
 def build(spec):
     clear_scene()
@@ -695,7 +704,8 @@ def build(spec):
     for p in hi.data.polygons: p.use_smooth = True
     hi.hide_render = True
     # protect the face during body decimation
-    pidx = {vg.index for vg in body.vertex_groups if vg.name in ("mixamorig:Head", "mixamorig:Neck") or "Hand" in vg.name or "ForeArm" in vg.name}
+    # v10.2: hands + face keep their detail (fingers were collapsed into mittens); forearms decimate normally
+    pidx = {vg.index for vg in body.vertex_groups if vg.name in ("mixamorig:Head", "mixamorig:Neck") or "Hand" in vg.name}
     if pidx:
         pg = body.vertex_groups.new(name="protect")
         ids = [v.index for v in body.data.vertices if any(g.group in pidx and g.weight > 0.3 for g in v.groups)]

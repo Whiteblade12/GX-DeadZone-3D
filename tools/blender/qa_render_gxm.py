@@ -9,6 +9,8 @@ assets, cid, outp = a[0], a[1], a[2]
 poses = [tuple(map(int, p.split(":"))) for p in a[3:]] or [(-1, 0), (0, 5), (1, 8), (16, 6)]
 FACE = bool(os.environ.get("QA_FACE"))   # v10: head close-up (face / brows / hair QA)
 if FACE: poses = [(-1, 0)]
+HAND = os.environ.get("QA_HAND")          # v10.2: right-hand close-up ("1" = rest pose, "c:f" = clip frame)
+if HAND: poses = [(-1, 0)] if HAND == "1" else [tuple(map(int, HAND.split(":")))]
 
 def load_gxm(p):
     b = open(p, "rb").read(); mg, nv, ni = struct.unpack_from("<III", b, 0)
@@ -83,6 +85,18 @@ if FACE:
     cam.type = "PERSP"; cam.lens = 85
     sc.render.resolution_x = 640; sc.render.resolution_y = 720
     co.location = (0.45, -1.15, top - 0.13); co.rotation_euler = (math.radians(90), 0, math.radians(21))
+if HAND:
+    jn0 = V[:, 8:12].astype(int); wt0 = V[:, 12:16]
+    sel = ((jn0 == 13) & (wt0 > 0.5)).any(1)
+    obm = [o for o in sc.objects if o.type == "MESH" and o.name.startswith("c")][0]
+    pts = np.array([obm.data.vertices[i].co[:] for i in np.where(sel)[0]])
+    c0 = pts.mean(0); ext = float(np.ptp(pts, 0).max())
+    cam.type = "PERSP"; cam.lens = 60
+    sc.render.resolution_x = 640; sc.render.resolution_y = 640
+    d = max(0.35, ext * 2.4)
+    co.location = (c0[0] - d * 0.55, c0[1] - d * 0.8, c0[2] + d * 0.15)
+    look = Vector(c0) - Vector(co.location); co.rotation_euler = look.to_track_quat("-Z", "Y").to_euler()
+    print("HAND centre", c0, "ext", ext, "verts", int(sel.sum()))
 l = bpy.data.lights.new("sun", "SUN"); l.energy = 3.5; lo = bpy.data.objects.new("sun", l); sc.collection.objects.link(lo)
 lo.rotation_euler = (math.radians(50), math.radians(10), math.radians(30))
 sc.render.filepath = outp; bpy.ops.render.render(write_still=True)

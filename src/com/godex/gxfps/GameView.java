@@ -133,6 +133,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private GxAssets.AnimSet anims;
     private final GxAssets.GpuMesh[] guns = new GxAssets.GpuMesh[5];
     private GxAssets.GpuMesh jeep, pickup, wheel, palm, oak, crate;
+    private GxAssets.GpuMesh trainNose, trainCoach, trainNoseL, trainCoachL, boomArm, boomLamp;   // v10.2 Vande Bharat
     // v7 Bharat Battle Royale meshes
     private final GxAssets.GpuMesh[] vehMesh = new GxAssets.GpuMesh[VehicleTypes.COUNT];
     private final GxAssets.GpuMesh[] vehGlass = new GxAssets.GpuMesh[VehicleTypes.COUNT];   // v10 Blender glazing (translucent)
@@ -318,6 +319,24 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             vehGlass[t] = GxAssets.loadStatic(am, "models/" + VehicleTypes.MESH[t] + "_glass.gxm");
         }
         cwheel = GxAssets.loadStatic(am, "models/veh_cwheel.gxm");
+        // v10.2: Blender-built Vande Bharat (tools/blender/gen_train.py) + level-crossing boom arm
+        trainNose = GxAssets.loadStatic(am, "models/train_nose.gxm");
+        trainCoach = GxAssets.loadStatic(am, "models/train_coach.gxm");
+        trainNoseL = GxAssets.loadStatic(am, "models/train_nose_lod1.gxm");
+        trainCoachL = GxAssets.loadStatic(am, "models/train_coach_lod1.gxm");
+        if (trainNoseL == null) trainNoseL = trainNose;
+        if (trainCoachL == null) trainCoachL = trainCoach;
+        {
+            MeshBuilder bm = new MeshBuilder();
+            for (int k = 0; k < 8; k++) {
+                boolean red = (k & 1) == 0;
+                bm.addBox((k + 0.5f) / 8f, 0f, 0f, 1f / 8f, 0.11f, 0.08f, red ? 0.86f : 0.96f, red ? 0.10f : 0.96f, red ? 0.08f : 0.94f);
+            }
+            boomArm = GxAssets.fromMeshBuilder(bm.build());
+            MeshBuilder lm = new MeshBuilder();
+            lm.addBox(0f, 0f, 0f, 0.26f, 0.26f, 0.12f, 1f, 1f, 1f);
+            boomLamp = GxAssets.fromMeshBuilder(lm.build());
+        }
         if (cwheel == null) cwheel = wheel;
         rakBody = GxAssets.loadStatic(am, "models/rakshas_body.gxm");
         gorBody = GxAssets.loadStatic(am, "models/rak_g_body.gxm");
@@ -912,6 +931,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             if (v == gs.drivingVehicle && !v.wrecked) drawRider(v);       // v10: driver is visible in the seat
         }
 
+        drawTrain(focusX, focusZ);    // v10.2
+
         // v7: Rakshas bosses, hidden stashes, shop terminals, landmark deco, grenades
         drawV7Solids(focusX, focusZ);
 
@@ -1037,6 +1058,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         island.drawBuildings(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
         island.drawBridges(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);   // v10.1
+        island.drawRail(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);      // v10.2
         island.drawVegetation(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
         Matrix.setIdentityM(modelMat, 0);
     }
@@ -1132,7 +1154,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     private void drawChuteAt(float x, float y, float z, float yaw, float open, int skin) {
         if (island == null || island.chute == null || open < 0.05f) return;
-        GxAssets.GpuMesh m = island.chuteSkins[Math.max(0, Math.min(IslandRenderer.CHUTE_SKINS - 1, skin))];
+        int sk = Math.max(0, Math.min(IslandRenderer.CHUTE_SKINS - 1, skin));
+        float ddx = x - gs.posX, ddy = y - gs.posY, ddz = z - gs.posZ;
+        boolean far = ddx * ddx + ddy * ddy + ddz * ddz > 70f * 70f;        // v10.2 LOD: 4.3k tris near, 0.9k far
+        GxAssets.GpuMesh m = far && island.chuteLod[sk] != null ? island.chuteLod[sk] : island.chuteSkins[sk];
         if (m == null) m = island.chute;
         // inflation: canopy snaps open with an overshoot, then breathes
         float e = open >= 1f ? 1f : 1f - (float) Math.pow(1f - open, 3) + (float) Math.sin(open * Math.PI) * 0.12f;
@@ -1377,6 +1402,55 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         rotBonesX(18, 21, 18, -0.095f, 0.9802f, -0.0006f, thigh + tr);
         rotBonesX(19, 21, 19, -0.096f, 0.5595f, 0.0191f, knee - tr * 0.6f);
         gunHidden = true;                           // hands go to the wheel / handlebar
+    }
+
+    /** v10.2: the Vande Bharat (5 cars, LOD by distance) + animated level-crossing booms and flashing lamps. */
+    private void drawTrain(float focusX, float focusZ) {
+        Railway r = gs.map != null ? gs.map.railway : null;
+        if (r == null || !bigMap() || trainNose == null || trainCoach == null) return;
+        for (int i = 0; i < r.car.length; i++) {
+            float[] c = r.car[i];
+            float d2 = dist2(c[0], c[2], camPos[0], camPos[2]);
+            if (d2 > 720f * 720f) continue;
+            if (shadowPass) { if (dist2(c[0], c[2], focusX, focusZ) > 75f * 75f) continue; }
+            else if (!inView(c[0], c[1] + 2f, c[2], c[5] + 3f)) continue;
+            boolean near = !shadowPass && d2 < 95f * 95f;
+            GxAssets.GpuMesh m = c[6] == 1f ? (near ? trainCoach : trainCoachL) : (near ? trainNose : trainNoseL);
+            Matrix.setIdentityM(charRoot, 0);
+            Matrix.translateM(charRoot, 0, c[0], c[1], c[2]);
+            Matrix.rotateM(charRoot, 0, (float) Math.toDegrees(c[3]), 0f, 1f, 0f);
+            if (c[4] != 0f) Matrix.rotateM(charRoot, 0, -(float) Math.toDegrees(c[4]), 1f, 0f, 0f);
+            drawStatic(m, texWhite, charRoot, 1f, 1f, 1f, 1f, 0f, 0.9f, 0.25f, 6);
+        }
+        if (shadowPass || boomArm == null || gs.map.terrain == null) return;
+        boolean blink = ((int) (gs.clock * 2.6f) & 1) == 0;
+        for (int i = 0; i < r.crossings.size(); i++) {
+            float[] cr = r.crossings.get(i);
+            if (dist2(cr[0], cr[1], camPos[0], camPos[2]) > 230f * 230f) continue;
+            float k = r.barrier(i);
+            float rdx = (float) Math.sin(cr[4]), rdz = (float) Math.cos(cr[4]);
+            float tx = -rdz, tz = rdx;
+            for (int sd = -1; sd <= 1; sd += 2) {
+                float px = cr[0] + rdx * 4.6f * sd + tx * 4.4f * sd, pz = cr[1] + rdz * 4.6f * sd + tz * 4.4f * sd;
+                float g = gs.map.terrain.height(px, pz);
+                float ax = -tx * sd, az = -tz * sd;
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, px, g + 1.05f, pz);
+                Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(Math.atan2(-az, ax)), 0f, 1f, 0f);
+                Matrix.rotateM(modelMat, 0, (1f - k) * 82f, 0f, 0f, 1f);
+                Matrix.scaleM(modelMat, 0, 4.6f, 1f, 1f);
+                drawStatic(boomArm, texWhite, modelMat, 1f, 1f, 1f, 1f, 0f, 0.3f, 0f, 0);
+                if (boomLamp != null && k > 0.02f) {
+                    for (int l = -1; l <= 1; l += 2) {
+                        boolean on = blink == (l > 0);
+                        Matrix.setIdentityM(modelMat, 0);
+                        Matrix.translateM(modelMat, 0, px + rdx * 0.22f * l, g + 2.55f, pz + rdz * 0.22f * l);
+                        Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(Math.atan2(tx, tz)), 0f, 1f, 0f);
+                        drawStatic(boomLamp, texWhite, modelMat, on ? 1f : 0.25f, on ? 0.12f : 0.05f, on ? 0.08f : 0.04f, 1f, on ? 1f : 0f, 0f, 0f, 0);
+                    }
+                }
+            }
+        }
     }
 
     private void drawVehicle(int type, float x, float y, float z, float yaw, float spin, float steer) {

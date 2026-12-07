@@ -44,6 +44,7 @@ public class GameActivity extends Activity {
             GameState.qaRak = qi.getBooleanExtra("qa_rak", false);
             GameState.qaYaw = qi.getFloatExtra("qa_yaw", 0f);
             GameState.qaVeh = qi.getIntExtra("qa_veh", -1);
+            GameState.qaChute = qi.getBooleanExtra("qa_chute", false);
         }
         if (qi != null) GameState.qaSpeed = Math.max(1, Math.min(8, qi.getIntExtra("qa_speed", 1)));
         hudView = new HudView(this, gameState);

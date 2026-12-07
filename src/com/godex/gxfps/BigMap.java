@@ -142,6 +142,11 @@ public final class BigMap {
 
         // v10.1: bridges follow their road (oriented polyline decks, see Bridges / tools/bake/fix_roads.py)
         m.bridges = Bridges.load(L.getJSONArray("bridges"), m.worldSize);
+        // v10.2: the railway (baked by tools/bake/polish_terrain.py + rail_stations.py)
+        if (L.has("rail")) {
+            try { m.railway = Railway.load(L.getJSONObject("rail")); android.util.Log.i("GXV102", "railway " + m.railway.len + " m"); }
+            catch (Throwable ex) { CrashGuard.recovered("railway", ex); m.railway = null; }
+        }
 
         // vegetation & rocks -> collision props (rendered instanced per chunk)
         JSONArray tr = L.getJSONArray("trees");

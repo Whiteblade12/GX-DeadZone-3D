@@ -30,6 +30,7 @@ public class SoundEngine {
     private int sfxReload, sfxHit, sfxHeadshot, sfxHurt, sfxHeal, sfxStepGrassOld, sfxStepHardOld;
     private final int[][] sfxFs = new int[3][5];
     private int sfxPlane, sfxWind, sfxChute, sfxShield, sfxUiClick, sfxUiConfirm, sfxUiBack, sfxUiSwitch, sfxUiOpen;
+    private int sfxTrainHorn, sfxTrainLoop, trainStream;   // v10.2 Vande Bharat
     private int sfxRoar, sfxRoar2, sfxCoin, sfxPin, sfxBounce, sfxCreak, sfxBell, sfxSmoke;
     private int sfxScope, sfxCrate, sfxAirdropLand, sfxProne, sfxLand, sfxExplode, sfxKill, sfxLevelUp, sfxTick, sfxZoneWarn;
     private int planeStream, windStream;
@@ -85,6 +86,7 @@ public class SoundEngine {
             sfxTick = load("sfx_tick");
             sfxZoneWarn = load("sfx_zone_warn");
             sfxRoar = load("sfx_roar"); sfxRoar2 = load("sfx_roar2");
+            sfxTrainHorn = load("sfx_train_horn"); sfxTrainLoop = load("sfx_train_loop");
             sfxCoin = load("sfx_coin"); sfxPin = load("sfx_pin"); sfxBounce = load("sfx_bounce");
             sfxCreak = load("sfx_creak"); sfxBell = load("sfx_bell"); sfxSmoke = load("sfx_smoke");
             ready = true;
@@ -171,6 +173,29 @@ public class SoundEngine {
     public void playShieldRise() { play(sfxShield, 1f, 1f, 0.95f + rng.nextFloat() * 0.08f); }
     public void playGloo() { playShieldRise(); }
 
+    // ================================================================ v10.2 TRAIN
+    /** Two-tone air horn of the Vande Bharat, attenuated by distance and panned toward the train. */
+    public void playTrainHorn(float dist, float pan) {
+        if (dist > 420f) return;
+        float a = dist < 40f ? 1f : Math.max(0.08f, 1f - (dist - 40f) / 380f);
+        float p = clamp(pan, -0.85f, 0.85f);
+        play(sfxTrainHorn, a * (p <= 0f ? 1f : 1f - p * 0.7f), a * (p >= 0f ? 1f : 1f + p * 0.7f), dist > 200f ? 0.94f : 1f);
+    }
+
+    /** Rolling-stock rumble: vol 0 stops it. */
+    public void setTrainRumble(float vol, float pan, float rate) {
+        if (pool == null || !ready) return;
+        if (vol <= 0.01f || muted) {
+            if (trainStream != 0) { pool.stop(trainStream); trainStream = 0; }
+            return;
+        }
+        if (trainStream == 0) trainStream = play(sfxTrainLoop, 0f, 0f, 1f, -1);
+        if (trainStream == 0) return;
+        float p = clamp(pan, -0.8f, 0.8f), v = clamp(vol, 0f, 1f) * userSfxVol;
+        pool.setVolume(trainStream, v * (p <= 0f ? 1f : 1f - p * 0.6f), v * (p >= 0f ? 1f : 1f + p * 0.6f));
+        pool.setRate(trainStream, clamp(rate, 0.7f, 1.3f));
+    }
+
     // ================================================================ BATTLE ROYALE
     public void startPlaneLoop() {
         if (planeStream == 0) planeStream = play(sfxPlane, 0.55f, 0.55f, 1f, -1);
@@ -217,14 +242,14 @@ public class SoundEngine {
 
     /** Bravo Win: fanfare SFX + victory music. */
     public void playVictory() {
-        stopWind(); stopPlaneLoop();
+        stopWind(); stopPlaneLoop(); setTrainRumble(0f, 0f, 1f);
         play(sfxLevelUp, 0.95f, 0.95f, 1f);
         playMusic("bgm_victory", false, 0.6f);
     }
 
     /** Oops: defeat sting. */
     public void playDefeat() {
-        stopWind(); stopPlaneLoop();
+        stopWind(); stopPlaneLoop(); setTrainRumble(0f, 0f, 1f);
         playMusic("bgm_defeat", false, 0.55f);
     }
 

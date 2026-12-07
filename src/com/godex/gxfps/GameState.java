@@ -181,6 +181,7 @@ public class GameState {
     // QA hook (adb intent extras qa_x / qa_z / qa_rak): ground drop at a spot, early Rakshas near the player
     public static float qaX = -1f, qaZ = -1f, qaYaw = 0f;
     public static boolean qaRak = false;
+    public static boolean qaChute = false;   // v10.2 QA: spawn under an open canopy 220 m up
     public static int qaVeh = -1;          // v10 QA: seat the player in this vehicle type + park a showroom row
     public static int qaSpeed = 1;      // QA only: extra simulation steps per frame (fast-forward a match)
     public int coins = 0, fragCount = 0, smokeCount = 0, grenadeMode = 0;
@@ -1004,7 +1005,91 @@ public class GameState {
         updateSkills(dt);
         updateModeAndSpawning(dt);
         updateEnemies(dt);
+        try { updateTrain(dt); } catch (Throwable ex) { CrashGuard.recovered("train", ex); }
         updateTracersAndParticles(dt);
+    }
+
+    // ---------------------------------------------------------------- v10.2 VANDE BHARAT (always running, not boardable)
+    public float trainHornCd, trainWarnCd;
+    public float trainWarnFlash;                    // HUD: >0 while the player stands on the track ahead of the train
+    private boolean trainWasMoving;
+    private int trainLastCrossHorn = -1;
+    private final float[] trq = new float[4];
+
+    private void updateTrain(float dt) {
+        Railway r = map != null ? map.railway : null;
+        if (r == null) return;
+        r.update(matchTime + 37f);
+        if (trainHornCd > 0f) trainHornCd -= dt;
+        if (trainWarnCd > 0f) trainWarnCd -= dt;
+        if (trainWarnFlash > 0f) trainWarnFlash -= dt;
+        float best = 1e18f, bx = 0f, bz = 0f;
+        for (float[] c : r.car) {
+            float dx = c[0] - posX, dz = c[2] - posZ, d = dx * dx + dz * dz;
+            if (d < best) { best = d; bx = c[0]; bz = c[2]; }
+        }
+        float dist = (float) Math.sqrt(best);
+        float rx = (float) Math.cos(yaw), rz = -(float) Math.sin(yaw);
+        float pan = dist > 0.01f ? -((bx - posX) * rx + (bz - posZ) * rz) / dist : 0f;
+        boolean horn = false;
+        if (r.moving && !trainWasMoving) horn = true;               // departure whistle
+        trainWasMoving = r.moving;
+        if (r.moving) {
+            float head = r.centre + r.dir * r.trainLen * 0.5f;
+            for (int i = 0; i < r.crossings.size(); i++) {
+                float a = (r.crossings.get(i)[3] - head) * r.dir;
+                if (a > 28f && a < 48f && trainLastCrossHorn != i) { trainLastCrossHorn = i; horn = true; }
+            }
+            if (r.nearest(posX, posZ, trq) && Math.abs(trq[1]) < 6.5f && Math.abs(posY - trq[2]) < 6f) {
+                float ahead = (trq[0] - head) * r.dir;
+                if (ahead > -2f && ahead < 180f) {
+                    horn = true;
+                    trainWarnFlash = 0.4f;
+                    if (trainWarnCd <= 0f) { showBanner("!! VANDE BHARAT APPROACHING - GET OFF THE TRACK !!"); trainWarnCd = 4f; }
+                }
+            }
+        }
+        if (horn && trainHornCd <= 0f && sound != null && dist < 420f) { sound.playTrainHorn(dist, pan); trainHornCd = 4.2f; }
+        if (sound != null) {
+            float v = dist < 240f ? 1f - dist / 240f : 0f;
+            v = v * v * (r.moving ? 0.3f + 0.7f * r.speed / Railway.SPEED : 0.12f);
+            sound.setTrainRumble(v * 0.95f, pan, 0.85f + 0.3f * r.speed / Railway.SPEED);
+        }
+        if (!r.moving || r.speed < 1.5f) return;
+        // instant knockouts
+        if (hp > 0 && airPhase == AIR_NONE) {
+            if (drivingVehicle != null) {
+                Vehicle v = drivingVehicle;
+                float vr = Math.max(VehicleTypes.HALF_W[v.type], VehicleTypes.HALF_L[v.type] * 0.75f);
+                if (r.carHit(v.x, v.y, v.z, vr, 1.8f) >= 0) { destroyVehicle(v, true); trainKnock(); }
+            } else if (zipLine < 0 && r.carHit(posX, posY, posZ, 0.36f, 1.7f) >= 0) trainKnock();
+        }
+        for (int i = 0; i < enemies.size(); i++) {
+            Enemy e = enemies.get(i);
+            if (!e.alive || e.remote || e.netBot || e.dummy || e.airPhase != AIR_NONE) continue;
+            if (r.carHit(e.x, e.y, e.z, 0.36f, 1.7f) < 0) continue;
+            spawnBurst(e.x, e.y + 1f, e.z, 16, 0.8f, 0.1f, 0.08f);
+            if (br != null) br.killBot(e, null, "VANDE BHARAT");
+            else { e.alive = false; e.hp = 0f; e.deathAnim = 0.001f; e.deathTimer = 1.2f; }
+            if (gameMode == Level.MODE_CLASH_TDM) toSpawnInWave++;
+        }
+        for (int i = 0; i < vehicles.size(); i++) {
+            Vehicle v = vehicles.get(i);
+            if (v.wrecked || v == drivingVehicle) continue;
+            float vr = Math.max(VehicleTypes.HALF_W[v.type], VehicleTypes.HALF_L[v.type] * 0.75f);
+            if (r.carHit(v.x, v.y, v.z, vr, 1.6f) >= 0) destroyVehicle(v, false);
+        }
+    }
+
+    private void trainKnock() {
+        if (hp <= 0 || screen != SCREEN_PLAYING) return;
+        lastHitBy = "VANDE BHARAT"; lastHitTeam = 1;
+        screenShake = 0.6f;
+        spawnBurst(posX, posY + 1f, posZ, 22, 0.8f, 0.1f, 0.08f);
+        if (sound != null) sound.playTrainHorn(0f, 0f);
+        if (lanMatch || gameMode == Level.MODE_CLASH_TDM) { applyPlayerDamage(100000, true); return; }
+        hp = 0;
+        onPlayerKilled("VANDE BHARAT");
     }
 
     // ---------------------------------------------------------------- v10 ZIPLINES
@@ -1646,6 +1731,10 @@ public class GameState {
             float d = map.bridges.supportY(x, z, vy, 1.4f);
             if (!Float.isNaN(d) && d > g) g = d;
         }
+        if (map.railway != null) {                       // v10.2 viaduct deck / platforms
+            float d = map.railway.supportY(x, z, vy, 1.4f);
+            if (!Float.isNaN(d) && d > g) g = d;
+        }
         return g;
     }
 
@@ -1653,6 +1742,10 @@ public class GameState {
         float bestY = groundY(x, z);
         if (map.bridges != null) {                       // v10.1 bridge decks
             float d = map.bridges.supportY(x, z, curY, 0.62f);
+            if (!Float.isNaN(d) && d > bestY) bestY = d;
+        }
+        if (map.railway != null) {                       // v10.2 viaduct deck / station platforms
+            float d = map.railway.supportY(x, z, curY, 0.62f);
             if (!Float.isNaN(d) && d > bestY) bestY = d;
         }
         SpatialGrid g = map.grid;
@@ -1718,6 +1811,7 @@ public class GameState {
         float yFoot = y + 0.42f; // allow stepping onto low sills/stairs <= 0.42m
         float yHead = y + h;
         if (map.bridges != null && map.bridges.railHit(x, y, z, r, h)) return true;   // v10.1 parapets
+        if (map.railway != null && map.railway.solidHit(x, y, z, r, h)) return true;  // v10.2 platform walls / stopped train
 
         SpatialGrid g = map.grid;
         // 1. Building WallBoxes (respects real doorways & upper/lower floors!)

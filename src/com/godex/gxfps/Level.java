@@ -139,6 +139,7 @@ public class Level {
         public SpatialGrid grid;         // v6: broadphase (null = linear scans on small maps)
         public BigMap.Data big;          // v6: island metadata (POIs, chunks, proxies)
         public Bridges bridges;          // v10.1: road-following bridge decks (Bharat map)
+        public Railway railway;          // v10.2: the Vande Bharat line (Bharat map)
         public boolean training;         // v6: training ground
         public float playerX, playerY, playerZ, playerYaw;
         public final List<WallBox> walls = new ArrayList<WallBox>();

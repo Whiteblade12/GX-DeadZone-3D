@@ -170,6 +170,7 @@ public final class BattleRoyale {
             gs.airPhase = GameState.AIR_NONE;
             gs.posX = GameState.qaX; gs.posZ = GameState.qaZ; gs.posY = gs.groundY(gs.posX, gs.posZ);
             gs.onGround = true; gs.pitch = -0.1f; gs.yaw = gs.bodyYaw = GameState.qaYaw;
+            if (GameState.qaChute) { gs.posY += 220f; gs.onGround = false; gs.airPhase = GameState.AIR_CHUTE; chuteBlend = 1f; gs.pitch = 0.25f; }
             if (GameState.qaVeh >= 0) {
                 float fx = (float) Math.sin(gs.yaw), fz = (float) Math.cos(gs.yaw), rx = (float) Math.cos(gs.yaw), rz = -(float) Math.sin(gs.yaw);
                 for (int t = 0; t < VehicleTypes.COUNT; t++) {

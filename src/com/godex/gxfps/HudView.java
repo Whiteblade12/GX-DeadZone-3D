@@ -1461,7 +1461,62 @@ public class HudView extends View {
         ui.text(c, "MAP", rf.right - u * 0.008f, rf.bottom - u * 0.008f, u * 0.016f, Color.argb(170, 255, 255, 255), Paint.Align.RIGHT, false);
     }
 
+    private android.graphics.Path railPath;
+    private android.graphics.DashPathEffect railDash;
+    private float railDashK;
+
+    /** v10.2: the Vande Bharat line (dark rail with sleeper ticks), stations and the live train. */
+    private void drawRailway(Canvas c, float ox, float oy, float sc, float u, float k) {
+        Railway r = gs.map != null ? gs.map.railway : null;
+        if (r == null) return;
+        if (railPath == null) railPath = new android.graphics.Path();
+        railPath.rewind();
+        int n = r.x.length;
+        int step = sc > 1.2f ? 1 : (sc > 0.5f ? 2 : 4);
+        railPath.moveTo(ox + r.x[0] * sc, oy + r.z[0] * sc);
+        for (int i = step; i < n; i += step) railPath.lineTo(ox + r.x[i] * sc, oy + r.z[i] * sc);
+        railPath.lineTo(ox + r.x[n - 1] * sc, oy + r.z[n - 1] * sc);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(Math.max(3f, u * 0.0062f * k));
+        p.setColor(Color.argb(235, 40, 36, 34));
+        c.drawPath(railPath, p);
+        p.setStrokeWidth(Math.max(1.5f, u * 0.0026f * k));
+        p.setColor(Color.argb(230, 235, 225, 205));
+        if (railDash == null || railDashK != u * k) { railDash = new android.graphics.DashPathEffect(new float[]{u * 0.006f * k, u * 0.004f * k}, 0f); railDashK = u * k; }
+        p.setPathEffect(railDash);
+        c.drawPath(railPath, p);
+        p.setPathEffect(null);
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < r.stations.size(); i++) {
+            float[] st = r.stations.get(i);
+            float sv = st[1] >= 0f ? (st[1] + st[2]) * 0.5f : st[0];
+            int j = Math.max(0, Math.min(n - 1, Math.round(sv / Railway.STEP)));
+            float sx = ox + r.x[j] * sc, sy = oy + r.z[j] * sc;
+            p.setColor(Color.rgb(30, 30, 34)); c.drawCircle(sx, sy, u * 0.0062f * k, p);
+            p.setColor(Color.rgb(255, 200, 40)); c.drawCircle(sx, sy, u * 0.0040f * k, p);
+        }
+        // the train: thick blue bar from tail to head + white nose
+        float[] a = r.car[0], b = r.car[r.car.length - 1];
+        float hx = a[0] + (float) Math.sin(a[3]) * a[5], hz = a[2] + (float) Math.cos(a[3]) * a[5];
+        float tx = b[0] + (float) Math.sin(b[3]) * b[5], tz = b[2] + (float) Math.cos(b[3]) * b[5];
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(5f, u * 0.0105f * k));
+        p.setColor(Color.rgb(250, 250, 250));
+        c.drawLine(ox + tx * sc, oy + tz * sc, ox + hx * sc, oy + hz * sc, p);
+        p.setStrokeWidth(Math.max(3.5f, u * 0.0075f * k));
+        p.setColor(gs.trainWarnFlash > 0f && ((int) (gs.clock * 6f) & 1) == 0 ? Color.rgb(255, 60, 40) : Color.rgb(20, 70, 200));
+        for (int i = 0; i < r.car.length; i++) {
+            float[] cc = r.car[i];
+            float sx = (float) Math.sin(cc[3]) * cc[5] * 0.92f, sz = (float) Math.cos(cc[3]) * cc[5] * 0.92f;
+            c.drawLine(ox + (cc[0] - sx) * sc, oy + (cc[2] - sz) * sc, ox + (cc[0] + sx) * sc, oy + (cc[2] + sz) * sc, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setStrokeCap(Paint.Cap.BUTT);
+    }
+
     private void drawV7Markers(Canvas c, float ox, float oy, float sc, float u, float k) {
+        drawRailway(c, ox, oy, sc, u, k);
         if (gs.map != null && !gs.map.ziplines.isEmpty()) {         // v10 ziplines: cyan dashed cable + tower dots
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(Math.max(2f, u * 0.0032f * k));
