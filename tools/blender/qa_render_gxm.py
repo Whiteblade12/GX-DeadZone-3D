@@ -11,6 +11,9 @@ FACE = bool(os.environ.get("QA_FACE"))   # v10: head close-up (face / brows / ha
 if FACE: poses = [(-1, 0)]
 HAND = os.environ.get("QA_HAND")          # v10.2: right-hand close-up ("1" = rest pose, "c:f" = clip frame)
 if HAND: poses = [(-1, 0)] if HAND == "1" else [tuple(map(int, HAND.split(":")))]
+TORSO = os.environ.get("QA_TORSO")        # v11.1: chest/shoulder close-up ("1" front, "s" 3/4 side)
+if TORSO: poses = [(-1, 0)]
+CLAY = bool(os.environ.get("QA_CLAY"))   # v11.1: untextured grey -> shows pure surface shading
 
 def load_gxm(p):
     b = open(p, "rb").read(); mg, nv, ni = struct.unpack_from("<III", b, 0)
@@ -35,7 +38,8 @@ w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True
 w.node_tree.nodes["Background"].inputs[0].default_value = (0.55, 0.62, 0.7, 1); w.node_tree.nodes["Background"].inputs[1].default_value = 0.7
 mat = bpy.data.materials.new("m"); mat.use_nodes = True
 tn = mat.node_tree.nodes.new("ShaderNodeTexImage"); tn.image = bpy.data.images.load(tex)
-mat.node_tree.links.new(tn.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+if not CLAY: mat.node_tree.links.new(tn.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+else: mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.5, 0.5, 0.5, 1)
 mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.75
 gm = bpy.data.materials.new("gun"); gm.diffuse_color = (0.05, 0.05, 0.05, 1)
 gm.use_nodes = True; gm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.04, 0.04, 0.045, 1)
@@ -98,6 +102,14 @@ if HAND:
     co.location = (c0[0] - d * 0.55, c0[1] - d * 0.8, c0[2] + d * 0.15)
     look = Vector(c0) - Vector(co.location); co.rotation_euler = look.to_track_quat("-Z", "Y").to_euler()
     print("HAND centre", c0, "ext", ext, "verts", int(sel.sum()))
+if TORSO:
+    top = max(v.co.z for o in sc.objects if o.type == "MESH" for v in o.data.vertices)
+    cam.type = "PERSP"; cam.lens = 50
+    sc.render.resolution_x = 760; sc.render.resolution_y = 640
+    ang = 0 if TORSO == "1" else 38
+    d = 2.1; cz = top - 0.42
+    co.location = (d * math.sin(math.radians(ang)), -d * math.cos(math.radians(ang)), cz)
+    co.rotation_euler = (math.radians(90), 0, math.radians(ang))
 l = bpy.data.lights.new("sun", "SUN"); l.energy = 3.5; lo = bpy.data.objects.new("sun", l); sc.collection.objects.link(lo)
 lo.rotation_euler = (math.radians(50), math.radians(10), math.radians(30))
 sc.render.filepath = outp; bpy.ops.render.render(write_still=True)

@@ -244,10 +244,109 @@ def eval_to_mesh(ob):
     old = ob.data; ob.modifiers.clear(); ob.data = me
     if old.users == 0: bpy.data.meshes.remove(old)
 
+def fix_spikes(ob, bvh, maxd=0.02, off=0.003):
+    """v11.2: glove vertices that sit far off the hand (long spikes) snap back onto the hand surface and copy the
+    bone weights of the nearest good glove vertex."""
+    me = ob.data; bad = []; good = []
+    for v in me.vertices:
+        loc, nrm, fi, dist = bvh.find_nearest(v.co, 1.0)
+        if loc is not None and dist > maxd: bad.append((v.index, loc + nrm * off))
+        else: good.append(v.index)
+    if not bad or not good:
+        print("    fix_spikes", ob.name, len(bad)); return
+    from mathutils.kdtree import KDTree
+    kd = KDTree(len(good))
+    for j, i in enumerate(good): kd.insert(me.vertices[i].co, j)
+    kd.balance()
+    for i, p in bad:
+        v = me.vertices[i]; v.co = p
+        _, j, _ = kd.find(p); src = me.vertices[good[j]]
+        old = [g.group for g in v.groups]; new = [(g.group, g.weight) for g in src.groups]
+        for gi in old: ob.vertex_groups[gi].remove([i])
+        for gi, w in new: ob.vertex_groups[gi].add([i], w, "REPLACE")
+    me.update()
+    print("    fix_spikes", ob.name, "snapped", len(bad), "of", len(me.vertices))
+
+# ------------------------------------------------------------------------------------------------ v11.1 cloth surface
+def smooth_cloth(ob, body_bvh=None, iters=70, lam=0.62, mu=-0.65, clear=0.004):
+    """Remove the wavy wrinkle/dent noise of fitted MPFB clothes (Taubin band-pass, normal-projected so the
+    texture does not slide and the muscle silhouette survives), then push the cloth out of the body."""
+    me = ob.data; nv = len(me.vertices)
+    if nv < 50: return
+    P = np.array([v.co for v in me.vertices], np.float64)
+    E = np.array([e.vertices[:] for e in me.edges], np.int64)
+    if len(E) == 0: return
+    # islands (pockets, buttons, collars stitched as loose parts) follow the nearest vertex of the main shell
+    par = np.arange(nv)
+    def root(i):
+        while par[i] != i:
+            par[i] = par[par[i]]; i = par[i]
+        return i
+    for a, b in E:
+        ra, rb = root(a), root(b)
+        if ra != rb: par[ra] = rb
+    R = np.array([root(i) for i in range(nv)])
+    ids, cnt = np.unique(R, return_counts=True)
+    big = set(ids[cnt >= max(200, 0.04 * nv)].tolist())
+    main = np.array([r in big for r in R])
+    deg = np.bincount(E.ravel(), minlength=nv).astype(np.float64)
+    # boundary vertices (hems, cuffs, collar) smooth at half strength
+    from collections import Counter
+    ec = Counter()
+    for f in me.polygons:
+        vs = f.vertices
+        for k in range(len(vs)):
+            a, b = vs[k], vs[(k + 1) % len(vs)]; ec[(min(a, b), max(a, b))] += 1
+    bnd = np.zeros(nv, bool)
+    for (a, b), c in ec.items():
+        if c == 1: bnd[a] = bnd[b] = True
+    wv = np.where(bnd, 0.5, 1.0)[:, None]
+    def normals(Q):
+        N = np.zeros_like(Q)
+        for f in me.polygons:
+            vs = list(f.vertices)
+            if len(vs) < 3: continue
+            fn_ = np.cross(Q[vs[1]] - Q[vs[0]], Q[vs[2]] - Q[vs[0]])
+            if len(vs) == 4: fn_ += np.cross(Q[vs[2]] - Q[vs[0]], Q[vs[3]] - Q[vs[0]])
+            N[vs] += fn_
+        return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+    Q = P.copy()
+    for it in range(iters):
+        if it % 4 == 0: N = normals(Q)
+        for f_ in (lam, mu):
+            S = np.zeros_like(Q)
+            np.add.at(S, E[:, 0], Q[E[:, 1]]); np.add.at(S, E[:, 1], Q[E[:, 0]])
+            L = S / np.maximum(deg, 1)[:, None] - Q
+            L = (L * N).sum(1, keepdims=True) * N              # normal component only
+            Q = Q + f_ * wv * L * main[:, None]
+    D = Q - P
+    if (~main).any() and main.any():
+        from mathutils.kdtree import KDTree
+        mi = np.where(main)[0]; kd = KDTree(len(mi))
+        for j, i in enumerate(mi): kd.insert(P[i], j)
+        kd.balance()
+        for i in np.where(~main)[0]:
+            _, j, _ = kd.find(P[i]); D[i] = D[mi[j]]
+    Q = P + D
+    moved = 0
+    if body_bvh is not None:
+        NQ = normals(Q)
+        for i in range(nv):
+            loc, nrm, fi, dist = body_bvh.find_nearest(Vector(Q[i]), 0.03)
+            if loc is None: continue
+            side = (Vector(Q[i]) - loc).dot(nrm)
+            # only shallow, same-facing contacts (closed full body -> well-defined normals, no spikes at mask edges)
+            if -0.02 < side < clear and Vector(NQ[i]).dot(nrm) > 0.35:
+                Q[i] = np.array(loc + nrm * clear); moved += 1
+    for i, v in enumerate(me.vertices): v.co = Q[i]
+    me.update()
+    print("    smooth_cloth", ob.name, nv, "verts, mean shift %.1f mm, max %.1f mm, pushed out %d" %
+          (1000 * np.linalg.norm(D, axis=1).mean(), 1000 * np.linalg.norm(D, axis=1).max(), moved))
+
 def tri_count(ob):
     return sum(len(p.vertices) - 2 for p in ob.data.polygons)
 
-def decimate_to(ob, target, merge=0.0, protect=None):
+def decimate_to(ob, target, merge=0.0, protect=None, sym=False):
     t = tri_count(ob)
     if t <= target: return
     if merge > 0:
@@ -273,6 +372,7 @@ def decimate_to(ob, target, merge=0.0, protect=None):
         cur = tri_count(ob)
         if cur <= target * 1.05: break
         md = ob.modifiers.new("dec", "DECIMATE"); md.ratio = max(0.02, target / cur); md.use_collapse_triangulate = True
+        if sym: md.use_symmetry = True; md.symmetry_axis = "X"
         if protect and protect in ob.vertex_groups:
             # weight-0 (after invert) vertices are expensive to collapse -> the face keeps its detail
             md.vertex_group = protect; md.invert_vertex_group = True; md.vertex_group_factor = 6.0
@@ -542,6 +642,12 @@ def export_npz(ob, rig, path):
     nz = VW.sum(1) <= 1e-6
     print("  unweighted verts:", int(nz.sum()))
     VW[nz, 3] = 1.0
+    # v11.2: wrist/glove verts that carry shoulder/spine weight next to a hand weight stretch into spikes after the
+    # A->T retarget (toigo glove cuff ships 50/50 RightHand+RightShoulder) -> move that weight to the forearm
+    for hand, fore, far in ((9, 8, [6, 7, 0, 1, 2, 3, 4, 5]), (13, 12, [10, 11, 0, 1, 2, 3, 4, 5])):
+        hv = VW[:, hand] > 0.15
+        for k in far:
+            VW[hv, fore] += VW[hv, k]; VW[hv, k] = 0.0
     P = np.array([v.co for v in me.vertices], np.float32)
     key = {}; pos = []; nrm = []; uvs = []; vid = []; idx = []
     for lt in me.loop_triangles:
@@ -575,7 +681,7 @@ def export_npz(ob, rig, path):
     return len(pos), len(idx)
 
 # ------------------------------------------------------------------------------------------------ build one
-BUDGET = {"body": 9200, "fedora01": 700, "suit": 3800, "helmet": 1000, "boots": 800, "hair": 1000, "eyes": 200,
+BUDGET = {"body": 9200, "fedora01": 700, "suit": 5000, "helmet": 1000, "boots": 800, "hair": 1000, "eyes": 200,
           "gloves": 1600, "turban": 1100, "vest": 1100, "beard": 700, "moustache": 200, "shemagh": 720, "beret": 500}
 
 # ------------------------------------------------------------------------------------------------ v11 body shape
@@ -680,6 +786,12 @@ def build(spec):
     if "beard" in spec["extra"] or "moustache" in spec["extra"]:
         mous = make_face_hair(eval_body, coll, "moustache", card=True)
     if "shemagh" in spec["extra"]: gear.append(make_shemagh(eval_body, coll, spec["shemagh"], rig))
+    try:
+        from mathutils.bvhtree import BVHTree
+        _mw = eval_body.matrix_world
+        full_bvh = BVHTree.FromPolygons([_mw @ v.co for v in eval_body.data.vertices], [p.vertices[:] for p in eval_body.data.polygons])
+    except Exception as ex:
+        full_bvh = None; print("  full body bvh failed", ex)
     bpy.data.objects.remove(eval_body, do_unlink=True)
     if spec["vest"]:
         sc = suit.copy(); sc.data = suit.data.copy(); coll.objects.link(sc); sc.modifiers.clear()
@@ -695,9 +807,27 @@ def build(spec):
         for md in o.modifiers:
             if md.type == "ARMATURE": md.show_viewport = True
     bpy.context.view_layer.update()
+    # v11.2: posed (grip) full body, masks off -> reference surface for glove spike repair
+    posed_bvh = None
+    if any("gloves" in o.name for o in allm):
+        try:
+            from mathutils.bvhtree import BVHTree
+            pb = body.copy(); pb.data = body.data.copy(); coll.objects.link(pb)
+            for md in list(pb.modifiers):
+                if md.type == "MASK": pb.modifiers.remove(md)
+            bpy.context.view_layer.update()
+            dg = bpy.context.evaluated_depsgraph_get(); pe = pb.evaluated_get(dg); pm = pe.to_mesh(); mw = pb.matrix_world
+            posed_bvh = BVHTree.FromPolygons([mw @ v.co for v in pm.vertices], [q.vertices[:] for q in pm.polygons])
+            pe.to_mesh_clear(); bpy.data.objects.remove(pb, do_unlink=True)
+        except Exception as ex: print("  posed bvh failed", ex)
     for o in allm:
         eval_to_mesh(o)
         o.parent = None; o.matrix_world = Matrix.Identity(4)
+    if posed_bvh is not None:
+        for o in allm:
+            if "gloves" in o.name:
+                try: fix_spikes(o, posed_bvh)
+                except Exception as ex: print("  fix_spikes failed", ex)
     for cd in (mous, beard):
         if cd is None: continue
         cd.modifiers["Armature"].show_viewport = True; bpy.context.view_layer.update()
@@ -709,6 +839,14 @@ def build(spec):
         bpy.context.view_layer.update()
         eval_to_mesh(brow); brow.parent = None; brow.matrix_world = Matrix.Identity(4); brow.hide_render = True
     bpy.data.objects.remove(basemesh, do_unlink=True)
+    # ---- v11.1: smooth clothes surface (no lumps / dents) + clear the body
+    try:
+        from mathutils.bvhtree import BVHTree
+        for o in allm:
+            nm = o.name.lower()
+            if o is suit: smooth_cloth(o, full_bvh)
+            elif nm.startswith("vest"): smooth_cloth(o, None, iters=24)
+    except Exception as ex: print("  smooth_cloth failed", ex)
     # ---- v10: darken the scalp wherever hair cards cover it (no skin showing through card gaps)
     hairo = [o for o in allm if spec["hair"] and spec["hair"] in o.name]
     # v10: push hair / headgear vertices that sit in or on the skin out to +3.5 mm (no fringe z-fighting blotches)
@@ -761,7 +899,11 @@ def build(spec):
                else "eyes" if "low-poly" in n else "gloves" if "gloves" in n else "hair" if (spec["hair"] and spec["hair"] in n) else
                "vest" if n.startswith("vest") else n.split(".")[0])
         if n.startswith("pouch") or n.startswith("pack"): continue
-        decimate_to(o, BUDGET.get(cat, 1500), merge=0.05 if cat == "helmet" else 0.0, protect="protect" if o is body else None)
+        decimate_to(o, BUDGET.get(cat, 1500), merge=0.05 if cat == "helmet" else 0.0, protect="protect" if o is body else None,
+                    sym=cat in ("body", "suit", "vest"))
+        if cat == "gloves" and posed_bvh is not None:
+            try: fix_spikes(o, posed_bvh)          # collapse decimation can throw a vertex off the hand
+            except Exception as ex: print("  fix_spikes failed", ex)
     # ---- v11 complexion: tag every body-skin vertex (face, neck, arms, hands) before the join
     sg = body.vertex_groups.new(name="skinflag"); sg.add([v.index for v in body.data.vertices], 1.0, "REPLACE")
     # ---- join
