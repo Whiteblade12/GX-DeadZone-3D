@@ -13,6 +13,8 @@ HAND = os.environ.get("QA_HAND")          # v10.2: right-hand close-up ("1" = re
 if HAND: poses = [(-1, 0)] if HAND == "1" else [tuple(map(int, HAND.split(":")))]
 TORSO = os.environ.get("QA_TORSO")        # v11.1: chest/shoulder close-up ("1" front, "s" 3/4 side)
 if TORSO: poses = [(-1, 0)]
+TURN = os.environ.get("QA_TURN")          # v11.2: "c:f:yaw" single pose seen from one yaw (deg), full-body perspective
+if TURN: poses = [tuple(map(int, TURN.split(":")[:2]))]
 CLAY = bool(os.environ.get("QA_CLAY"))   # v11.1: untextured grey -> shows pure surface shading
 
 def load_gxm(p):
@@ -44,6 +46,35 @@ mat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.75
 gm = bpy.data.materials.new("gun"); gm.diffuse_color = (0.05, 0.05, 0.05, 1)
 gm.use_nodes = True; gm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.04, 0.04, 0.045, 1)
 
+DQ = bool(os.environ.get("QA_DQ"))       # v11.3: dual-quaternion skinning (same maths as the game shader)
+def mat2quat(R):
+    q = np.zeros(4); t = np.trace(R)
+    if t > 0:
+        S = math.sqrt(t + 1.0) * 2; q[3] = 0.25 * S
+        q[0] = (R[2, 1] - R[1, 2]) / S; q[1] = (R[0, 2] - R[2, 0]) / S; q[2] = (R[1, 0] - R[0, 1]) / S
+    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        S = math.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2]) * 2; q[3] = (R[2, 1] - R[1, 2]) / S
+        q[0] = 0.25 * S; q[1] = (R[0, 1] + R[1, 0]) / S; q[2] = (R[0, 2] + R[2, 0]) / S
+    elif R[1, 1] > R[2, 2]:
+        S = math.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2]) * 2; q[3] = (R[0, 2] - R[2, 0]) / S
+        q[0] = (R[0, 1] + R[1, 0]) / S; q[1] = 0.25 * S; q[2] = (R[1, 2] + R[2, 1]) / S
+    else:
+        S = math.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2; q[3] = (R[1, 0] - R[0, 1]) / S
+        q[0] = (R[0, 2] + R[2, 0]) / S; q[1] = (R[1, 2] + R[2, 1]) / S; q[2] = 0.25 * S
+    return q / np.linalg.norm(q)
+def qmul(a, b):
+    ax, ay, az, aw = a; bx, by, bz, bw = b
+    return np.array([aw*bx + ax*bw + ay*bz - az*by, aw*by - ax*bz + ay*bw + az*bx, aw*bz + ax*by - ay*bx + az*bw, aw*bw - ax*bx - ay*by - az*bz])
+def dq_skin(M, jn, wt, P):
+    QR = np.array([mat2quat(m[:, :3]) for m in M]); QD = np.array([0.5 * qmul([m[0, 3], m[1, 3], m[2, 3], 0.0], q) for m, q in zip(M, QR)])
+    q0 = QR[jn[:, 0]]; br = np.zeros((len(P), 4)); bd = np.zeros((len(P), 4))
+    for k in range(4):
+        r = QR[jn[:, k]]; d = QD[jn[:, k]]; w = wt[:, k:k + 1] * np.sign(np.sign((r * q0).sum(1, keepdims=True)) + 0.5)
+        br += w * r; bd += w * d
+    ln = np.linalg.norm(br, axis=1, keepdims=True); br /= ln; bd /= ln
+    v = br[:, :3]; w0 = br[:, 3:4]; dv = bd[:, :3]; dw = bd[:, 3:4]
+    pr = P + 2 * np.cross(v, np.cross(v, P) + w0 * P)
+    return pr + 2 * (w0 * dv - dw * v + np.cross(v, dv))
 def to_b(p): return [(x, -z, y) for x, y, z in p]
 
 xoff = 0.0
@@ -52,11 +83,14 @@ for (c, f) in poses:
     if c >= 0:
         M = BN[c, f].astype(np.float64)
         jn = V[:, 8:12].astype(int); wt = V[:, 12:16].astype(np.float64)
-        out = np.zeros_like(P)
-        for k in range(4):
-            Mk = M[jn[:, k]]
-            out += wt[:, k:k + 1] * (np.einsum("vij,vj->vi", Mk[:, :, :3], P) + Mk[:, :, 3])
-        P = out
+        if DQ:
+            P = dq_skin(M, jn, wt, P)
+        else:
+            out = np.zeros_like(P)
+            for k in range(4):
+                Mk = M[jn[:, k]]
+                out += wt[:, k:k + 1] * (np.einsum("vij,vj->vi", Mk[:, :, :3], P) + Mk[:, :, 3])
+            P = out
     me = bpy.data.meshes.new("c"); me.from_pydata(to_b(P + np.array([xoff, 0, 0])), [], I.tolist())
     uv = me.uv_layers.new(name="UVMap")
     lu = V[I.reshape(-1), 6:8].copy(); lu[:, 1] = 1.0 - lu[:, 1]
@@ -110,6 +144,14 @@ if TORSO:
     d = 2.1; cz = top - 0.42
     co.location = (d * math.sin(math.radians(ang)), -d * math.cos(math.radians(ang)), cz)
     co.rotation_euler = (math.radians(90), 0, math.radians(ang))
+if TURN:
+    ang = float(TURN.split(":")[2])
+    cam.type = "PERSP"; cam.lens = 70
+    sc.render.resolution_x = 560; sc.render.resolution_y = 900
+    d = 5.2
+    co.location = (d * math.sin(math.radians(ang)), -d * math.cos(math.radians(ang)), 0.95)
+    co.rotation_euler = (math.radians(90), 0, math.radians(ang))
+    sc.cycles.samples = 48
 l = bpy.data.lights.new("sun", "SUN"); l.energy = 3.5; lo = bpy.data.objects.new("sun", l); sc.collection.objects.link(lo)
 lo.rotation_euler = (math.radians(50), math.radians(10), math.radians(30))
 sc.render.filepath = outp; bpy.ops.render.render(write_still=True)

@@ -701,17 +701,25 @@ def body_targets(spec):
     t = []
     def both(n, v): t.extend([("l-" + n, v), ("r-" + n, v)])
     if spec["gender"] > 0.5:
-        t += [("torso-vshape-incr", 0.60 * k), ("torso-muscle-pectoral-incr", 0.65 * k), ("torso-muscle-dorsi-incr", 0.50 * k),
-              ("measure-shoulder-dist-incr", 0.35 * k), ("neck-scale-horiz-incr", 0.25 * k), ("measure-waist-circ-decr", 0.20 * k),
-              ("stomach-tone-incr", 0.5 * k), ("measure-upperarm-circ-incr", 0.35 * k)]
-        both("upperarm-muscle-incr", 0.75 * k); both("upperarm-shoulder-muscle-incr", 0.70 * k); both("lowerarm-muscle-incr", 0.55 * k)
-        both("upperleg-muscle-incr", 0.40 * k); both("lowerleg-muscle-incr", 0.35 * k)
+        # rev5 (v11.3): balanced athletic build. Measured rev4: upper arm 46-56 cm vs forearm 26-31 / wrist 14-16 (real
+        # athletic ratio forearm/upperarm ~0.83) -> lighter biceps/delts, fuller forearms/wrists/calves, less slab chest.
+        t += [("torso-vshape-incr", 0.42 * k), ("torso-muscle-pectoral-incr", 0.42 * k), ("torso-muscle-dorsi-incr", 0.32 * k),
+              ("measure-shoulder-dist-incr", 0.15 * k), ("neck-scale-horiz-incr", 0.20 * k), ("measure-waist-circ-decr", 0.18 * k),
+              ("stomach-tone-incr", 0.5 * k), ("measure-wrist-circ-incr", 0.45), ("measure-calf-circ-incr", 0.25),
+              ("stomach-pregnant-decr", 0.30)]
+        both("upperarm-muscle-incr", 0.40 * k); both("upperarm-shoulder-muscle-incr", 0.38 * k); both("lowerarm-muscle-incr", 0.75 * k)
+        both("lowerarm-scale-horiz-incr", 0.30); both("lowerarm-scale-depth-incr", 0.25)
+        both("upperleg-muscle-incr", 0.45 * k); both("lowerleg-muscle-incr", 0.55 * k)
     else:
-        t += [("measure-bust-circ-incr", 0.30), ("breast-trans-up", 0.25), ("breast-point-incr", 0.15),
-              ("measure-waist-circ-decr", 0.50), ("hip-scale-horiz-incr", 0.42), ("measure-hips-circ-incr", 0.30),
-              ("buttocks-volume-incr", 0.55), ("stomach-tone-incr", 0.4), ("measure-shoulder-dist-decr", 0.10)]
-        both("upperarm-muscle-incr", 0.25 * k); both("upperarm-shoulder-muscle-incr", 0.2 * k)
-        both("upperleg-scale-horiz-incr", 0.18); both("upperleg-muscle-incr", 0.25 * k); both("lowerleg-muscle-incr", 0.2 * k)
+        # rev5: natural hourglass (rev4 waist/hip 0.58 -> ~0.70), shoulders a touch broader (the 40.5 cm soldier rig was
+        # stretching rev4 shoulders by 26 %), fuller forearms/wrists/calves so limbs taper evenly.
+        t += [("measure-bust-circ-incr", 0.28), ("breast-trans-up", 0.25), ("breast-point-incr", 0.12),
+              ("measure-waist-circ-decr", 0.12), ("hip-scale-horiz-incr", 0.18), ("measure-hips-circ-incr", 0.12),
+              ("buttocks-volume-incr", 0.30), ("stomach-tone-incr", 0.45), ("measure-shoulder-dist-incr", 0.50),
+              ("measure-wrist-circ-incr", 0.40), ("measure-calf-circ-incr", 0.15)]
+        both("upperarm-muscle-incr", 0.25 * k); both("upperarm-shoulder-muscle-incr", 0.25 * k)
+        both("lowerarm-muscle-incr", 0.45 * k); both("lowerarm-scale-horiz-incr", 0.25)
+        both("upperleg-muscle-incr", 0.25 * k); both("lowerleg-muscle-incr", 0.35 * k)
     out = [{"target": n, "value": round(min(1.0, v), 3)} for n, v in t if _target_exists(n)]
     miss = [n for n, _ in t if not _target_exists(n)]
     if miss: print("  body targets missing:", miss)
@@ -887,7 +895,8 @@ def build(spec):
     # protect the face during body decimation
     # v10.2: hands + face keep their detail (fingers were collapsed into mittens); forearms decimate normally
     pidx = {vg.index for vg in body.vertex_groups if vg.name in ("mixamorig:Head", "mixamorig:Neck") or "Hand" in vg.name
-            or "ForeArm" in vg.name or vg.name in ("mixamorig:LeftArm", "mixamorig:RightArm")}   # v11: arms kept round (forearms collapsed)
+            or "ForeArm" in vg.name or vg.name in ("mixamorig:LeftArm", "mixamorig:RightArm")
+            or "UpLeg" in vg.name or vg.name in ("mixamorig:LeftLeg", "mixamorig:RightLeg")}   # v11.3: bare legs (shorts) collapsed to spikes   # v11: arms kept round (forearms collapsed)
     if pidx:
         pg = body.vertex_groups.new(name="protect")
         ids = [v.index for v in body.data.vertices if any(g.group in pidx and g.weight > 0.3 for g in v.groups)]

@@ -29,6 +29,25 @@ def rot_from(a, b):
     K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
     return np.eye(3) + K + K @ K / (1 + c)
 
+DQ = os.environ.get("RT_DQ", "1") == "1"
+def mat2quat(Rm):
+    q = np.zeros(4); t = np.trace(Rm)
+    if t > 0:
+        S = np.sqrt(t + 1.0) * 2; q[3] = 0.25 * S
+        q[0] = (Rm[2, 1] - Rm[1, 2]) / S; q[1] = (Rm[0, 2] - Rm[2, 0]) / S; q[2] = (Rm[1, 0] - Rm[0, 1]) / S
+    elif Rm[0, 0] > Rm[1, 1] and Rm[0, 0] > Rm[2, 2]:
+        S = np.sqrt(1.0 + Rm[0, 0] - Rm[1, 1] - Rm[2, 2]) * 2; q[3] = (Rm[2, 1] - Rm[1, 2]) / S
+        q[0] = 0.25 * S; q[1] = (Rm[0, 1] + Rm[1, 0]) / S; q[2] = (Rm[0, 2] + Rm[2, 0]) / S
+    elif Rm[1, 1] > Rm[2, 2]:
+        S = np.sqrt(1.0 + Rm[1, 1] - Rm[0, 0] - Rm[2, 2]) * 2; q[3] = (Rm[0, 2] - Rm[2, 0]) / S
+        q[0] = (Rm[0, 1] + Rm[1, 0]) / S; q[1] = 0.25 * S; q[2] = (Rm[1, 2] + Rm[2, 1]) / S
+    else:
+        S = np.sqrt(1.0 + Rm[2, 2] - Rm[0, 0] - Rm[1, 1]) * 2; q[3] = (Rm[1, 0] - Rm[0, 1]) / S
+        q[0] = (Rm[0, 2] + Rm[2, 0]) / S; q[1] = (Rm[1, 2] + Rm[2, 1]) / S; q[2] = 0.25 * S
+    return q / np.linalg.norm(q)
+def qmul(a, b):
+    ax, ay, az, aw = a; bx, by, bz, bw = b
+    return np.array([aw*bx + ax*bw + ay*bz - az*by, aw*by - ax*bz + ay*bw + az*bx, aw*bz + ax*by - ay*bx + az*bw, aw*bw - ax*bx - ay*by - az*bz])
 def fit(d):
     P = g(d["pos"]); N = g(d["nrm"]); Hm = g(d["bone_head"]); Tm = g(d["bone_tail"])
     jn = d["jnt"].astype(int); w = d["wgt"].astype(np.float64)
@@ -47,11 +66,30 @@ def fit(d):
         S = np.eye(3) + (k - 1.0) * np.outer(u, u)
         R[b] = Rb; A[b] = Rb @ S
     outP = np.zeros_like(P); outN = np.zeros_like(N)
-    for i in range(4):
-        b = jn[:, i]; wi = w[:, i:i + 1]
-        loc = P - Hm[b]
-        outP += wi * (J[b] + np.einsum("vij,vj->vi", A[b], loc))
-        outN += wi * np.einsum("vij,vj->vi", R[b], N)
+    if DQ:
+        # v11.3: dual-quaternion blend of the A->T swing (no shoulder/elbow collapse or bulge); bone stretch is
+        # applied first in the source pose (pure scaling along the bone, linear-blended, no rotation involved)
+        Ps = np.zeros_like(P)
+        for i in range(4):
+            b = jn[:, i]; wi = w[:, i:i + 1]
+            Ps += wi * (Hm[b] + np.einsum("vij,vj->vi", np.einsum("bij,bjk->bik", np.transpose(R[b], (0, 2, 1)), A[b]), P - Hm[b]))
+        QR = np.array([mat2quat(R[b]) for b in range(22)])
+        T = np.array([J[b] - R[b] @ Hm[b] for b in range(22)])
+        QD = np.array([0.5 * qmul([T[b][0], T[b][1], T[b][2], 0.0], QR[b]) for b in range(22)])
+        q0 = QR[jn[:, 0]]; br = np.zeros((len(P), 4)); bd = np.zeros((len(P), 4))
+        for i in range(4):
+            r = QR[jn[:, i]]; d = QD[jn[:, i]]; sg = np.where((r * q0).sum(1, keepdims=True) < 0, -1.0, 1.0)
+            br += w[:, i:i + 1] * sg * r; bd += w[:, i:i + 1] * sg * d
+        ln = np.linalg.norm(br, axis=1, keepdims=True); br /= ln; bd /= ln
+        v = br[:, :3]; w0 = br[:, 3:4]; dv = bd[:, :3]; dw = bd[:, 3:4]
+        outP = Ps + 2 * np.cross(v, np.cross(v, Ps) + w0 * Ps) + 2 * (w0 * dv - dw * v + np.cross(v, dv))
+        outN = N + 2 * np.cross(v, np.cross(v, N) + w0 * N)
+    else:
+        for i in range(4):
+            b = jn[:, i]; wi = w[:, i:i + 1]
+            loc = P - Hm[b]
+            outP += wi * (J[b] + np.einsum("vij,vj->vi", A[b], loc))
+            outN += wi * np.einsum("vij,vj->vi", R[b], N)
     outN /= np.maximum(np.linalg.norm(outN, axis=1, keepdims=True), 1e-6)
     return outP.astype(np.float32), outN.astype(np.float32), s
 
