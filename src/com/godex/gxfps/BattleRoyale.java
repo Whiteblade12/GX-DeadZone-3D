@@ -170,6 +170,18 @@ public final class BattleRoyale {
             gs.airPhase = GameState.AIR_NONE;
             gs.posX = GameState.qaX; gs.posZ = GameState.qaZ; gs.posY = gs.groundY(gs.posX, gs.posZ);
             gs.onGround = true; gs.pitch = -0.1f; gs.yaw = gs.bodyYaw = GameState.qaYaw;
+            if (GameState.qaGems) {
+                int[] gv = {45, 90, 180, 400};
+                for (int k = 0; k < 4; k++) {
+                    GameState.Pickup p = new GameState.Pickup();
+                    p.type = Level.PK_COIN; p.value = gv[k];
+                    float side = (k - 1.5f) * 1.1f;
+                    p.x = gs.posX + (float) Math.sin(gs.yaw) * 3.2f + (float) Math.cos(gs.yaw) * side;
+                    p.z = gs.posZ + (float) Math.cos(gs.yaw) * 3.2f - (float) Math.sin(gs.yaw) * side;
+                    p.y = gs.groundY(p.x, p.z); p.spin = k;
+                    gs.pickups.add(p);
+                }
+            }
             if (GameState.qaChute) { gs.posY += 220f; gs.onGround = false; gs.airPhase = GameState.AIR_CHUTE; chuteBlend = 1f; gs.pitch = 0.25f; }
             if (GameState.qaVeh >= 0) {
                 float fx = (float) Math.sin(gs.yaw), fz = (float) Math.cos(gs.yaw), rx = (float) Math.cos(gs.yaw), rz = -(float) Math.sin(gs.yaw);

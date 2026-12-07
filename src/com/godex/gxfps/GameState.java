@@ -181,11 +181,14 @@ public class GameState {
     // QA hook (adb intent extras qa_x / qa_z / qa_rak): ground drop at a spot, early Rakshas near the player
     public static float qaX = -1f, qaZ = -1f, qaYaw = 0f;
     public static boolean qaRak = false;
-    public static boolean qaChute = false;   // v10.2 QA: spawn under an open canopy 220 m up
+    public static boolean qaChute = false;
+    public static boolean qaGems = false;    // v11 QA: one gem of each tier in front of the player   // v10.2 QA: spawn under an open canopy 220 m up
     public static int qaVeh = -1;          // v10 QA: seat the player in this vehicle type + park a showroom row
     public static int qaSpeed = 1;      // QA only: extra simulation steps per frame (fast-forward a match)
     public int coins = 0, fragCount = 0, smokeCount = 0, grenadeMode = 0;
     public int coinsEarnedTotal = 0;
+    /** v11 GX Store (gems wallet = {@link #gold}) */
+    public Store store;
     public float coinFlash = 0f;
     public Stash nearStash;
     public Kiosk nearKiosk;
@@ -374,6 +377,9 @@ public class GameState {
         this.ownedHeroes = prefs.getInt("owned_heroes", 0) | Heroes.freeMask();
         this.playerHuman = Math.max(0, Math.min(Heroes.COUNT - 1, prefs.getInt("hero", 0)));
         if ((ownedHeroes & (1 << playerHuman)) == 0) playerHuman = 0;
+        // v11: GOLD -> GEMS (same wallet key so balances carry over) + one-time GX Store launch gift
+        if (!prefs.getBoolean("v11_gem_gift", false)) { gold += 500; prefs.edit().putBoolean("v11_gem_gift", true).putInt("gold", gold).apply(); }
+        this.store = new Store(this, prefs);
         this.sensCam = prefs.getFloat("sens_cam", 1f);
         this.sensAds = prefs.getFloat("sens_ads", 1f);
         this.graphicsQuality = prefs.getInt("gfx", 1);
@@ -601,7 +607,10 @@ public class GameState {
             p.type = (int) pk[0];
             p.x = pk[1]; p.y = pk[2]; p.z = pk[3];
             p.spin = i * 0.9f;
-            if (p.type == Level.PK_COIN) p.value = 40 + (i * 53 % 9) * 10;
+            if (p.type == Level.PK_COIN) {   // v11 gem tiers: bronze 55 %, silver 28 %, gold 13 %, diamond 4 %
+                int r = (i * 7919 + 13) % 100, j = i * 53 % 9;
+                p.value = r < 55 ? 40 + j * 2 : r < 83 ? 70 + j * 5 : r < 96 ? 150 + j * 10 : 300 + j * 25;
+            }
             pickups.add(p);
         }
 
@@ -2952,7 +2961,8 @@ public class GameState {
                         } else taken = false;
                         break;
                     case Level.PK_COIN:
-                        addCoins(p.value > 0 ? p.value : 60, null);
+                        { int gv = p.value > 0 ? p.value : 60, tier = HudView.gemTier(gv);
+                          if (tier >= 2) addCoins(gv, tier == 3 ? "\u25C6 DIAMOND GEM" : "\u25C6 GOLD GEM"); else addCoins(gv, null); }
                         break;
                     case Level.PK_FRAG:
                         if (fragCount < FRAG_CAP) { fragCount = Math.min(FRAG_CAP, fragCount + 2); showBanner("+2 FRAG GRENADES"); }
@@ -3043,7 +3053,7 @@ public class GameState {
         coinsEarnedTotal += n;
         coinFlash = 1f;
         if (sound != null) sound.playCoin();
-        if (reason != null) showBanner(reason + "  +" + n + " COINS");
+        if (reason != null) showBanner(reason + "  +" + n + " GEMS");
         else if (dmgPopups.size() < 24) dmgPopups.add(new float[]{posX, posY + 2.2f, posZ, n, 1.1f, 2f});
     }
 
@@ -3282,11 +3292,11 @@ public class GameState {
         int[] pz = ROYALE_PRIZES[slot];
         if (pz[0] == 0) {
             int bit = 1 << pz[1];
-            if ((ownedSkins & bit) != 0) { gold += 80; royaleResult = "DUPLICATE " + IslandRenderer.CHUTE_NAMES[pz[1]] + " \u2192 +80 GOLD"; }
+            if ((ownedSkins & bit) != 0) { gold += 80; royaleResult = "DUPLICATE " + IslandRenderer.CHUTE_NAMES[pz[1]] + " \u2192 +80 GEMS"; }
             else { ownedSkins |= bit; chuteSkin = pz[1]; royaleResult = "NEW PARACHUTE: " + IslandRenderer.CHUTE_NAMES[pz[1]] + "!"; }
         } else {
             gold += pz[1];
-            royaleResult = "+" + pz[1] + " GOLD";
+            royaleResult = "+" + pz[1] + " GEMS";
         }
         saveCosmetics();
         return slot;
@@ -3502,7 +3512,7 @@ public class GameState {
     public synchronized void buyItem(int idx) {
         if (!shopOpen || idx < 0 || idx >= SHOP_NAMES.length) return;
         int price = SHOP_PRICE[idx];
-        if (coins < price) { shopMsg = "NOT ENOUGH COINS (" + coins + "/" + price + ")"; shopMsgT = 2f; if (sound != null) sound.playTick(); return; }
+        if (coins < price) { shopMsg = "NOT ENOUGH GEMS (" + coins + "/" + price + ")"; shopMsgT = 2f; if (sound != null) sound.playTick(); return; }
         int arg = SHOP_ARG[idx];
         switch (SHOP_KIND[idx]) {
             case 0: equipLootWeapon(arg, arg == W_AWM ? 15 : 90, SHOP_NAMES[idx] + " PURCHASED!"); break;

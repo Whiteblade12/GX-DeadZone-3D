@@ -141,6 +141,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private float poseSeatPedal = 0f;
     private GxAssets.GpuMesh gorBody, gorArmL, gorArmR, gorLegL, gorLegR, gorEyes;   // v10 Blender gorilla Rakshas
     private GxAssets.GpuMesh cwheel, rakBody, rakClub, stashChest, kioskMesh, grenadeMesh, coinMesh;
+    /** v11 Blender GX gem pickups (bronze, silver, gold, diamond) */
+    private final GxAssets.GpuMesh[] gemMesh = new GxAssets.GpuMesh[4];
+    /** v11 weapon skin used by the next drawSoldier() call (0 = factory) */
+    private int drawGunSkin = 0;
     private final GxAssets.GpuMesh[] decoMesh = new GxAssets.GpuMesh[BigMap.DECO_COUNT];
     private static final String[] DECO_FILES = {"hh_crypt", "hh_gravestone", "hh_grave_a", "hh_pumpkin_orange_jackolantern", "hh_post_skull",
             "hh_lantern_standing", "hh_coffin", "hh_arch_gate", "hh_character_ghost", "hh_fence", "hh_fire_basket", null};
@@ -300,6 +304,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         for (int w = 0; w < 5; w++) {
             guns[w] = GxAssets.loadStatic(am, "models/gun_" + w + ".gxm");
             if (guns[w] == null) guns[w] = GxAssets.fromMeshBuilder(MeshBuilder.buildWeapon3P(w));
+        }
+        {
+            String[] gt = {"bronze", "silver", "gold", "diamond"};
+            for (int k = 0; k < 4; k++) gemMesh[k] = GxAssets.loadStatic(am, "models/gem_pickup_" + gt[k] + ".gxm");
         }
         jeep = GxAssets.loadStatic(am, "models/veh_jeep.gxm");
         pickup = GxAssets.loadStatic(am, "models/veh_pickup.gxm");
@@ -952,10 +960,11 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             boolean swim = gs.swimming;
             float bodyYaw = (gs.tppBlend > 0.5f) ? gs.bodyYaw : gs.yaw;
             drawHuman = gs.playerHuman;
+            drawGunSkin = gs.store != null ? gs.store.equippedSkin(gs.currentWeapon) : 0;
             drawSoldier(0, gs.posX, gs.posY - (swim ? 0.95f : 0f), gs.posZ, bodyYaw, gs.airPhase != GameState.AIR_NONE ? 0f : gs.pitch,
                     gs.playerSpeedBlend, gs.isSprinting, gs.crouchBlend, gs.onGround || swim, gs.playerAnimPhase,
                     gs.currentWeapon, gs.weaponRecoil, gs.muzzleTimer > 0f, false, 0f, ads);
-            drawHuman = -1;
+            drawHuman = -1; drawGunSkin = 0;
             if (gs.airPhase == GameState.AIR_CHUTE && gs.br != null) drawChuteAt(gs.posX, gs.posY, gs.posZ, gs.bodyYaw, gs.br.chuteBlend, gs.chuteSkin);
             if (gs.zipLine >= 0 && cube != null) {          // trolley + handle bar on the cable
                 float ty = gs.posY + BigMap.ZIP_HANG;
@@ -1003,10 +1012,11 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             if (e.muzzleFlash > 0f) ads = Math.max(ads, 0.75f);
             if (e.human < 0) { int[] bp = gs.botPool; e.human = bp[(humanCounter++ * 5 + e.type) % bp.length]; }
             drawHuman = e.human;
+            { int hsh = (e.netId * 0x9E3779B1) >>> 16; drawGunSkin = (hsh % 100) < 35 ? 1 + (hsh / 100) % (Store.WSKIN.length - 1) : 0; }
             drawSoldier(skin, e.x, e.visualY, e.z, e.yaw, e.aimPitch, e.speedBlend, e.speedBlend > 0.8f,
                     e.crouchBlend, true, e.animPhase, e.weaponType, e.recoilKick, e.muzzleFlash > 0f,
                     e.hurtFlash > 0f, e.alive ? 0f : Math.max(0.001f, e.deathAnim), ads);
-            drawHuman = -1;
+            drawHuman = -1; drawGunSkin = 0;
             if (e.airPhase == GameState.AIR_CHUTE) drawChuteAt(e.x, e.visualY, e.z, e.yaw, 1f, (i * 7 + 3) % IslandRenderer.CHUTE_SKINS);
             poseAir = 0;
         }
@@ -1093,9 +1103,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         float idle = gs.clock * 1.4f;
         drawHuman = gs.heroPreview >= 0 ? gs.heroPreview : gs.playerHuman;
+        drawGunSkin = gs.store != null ? gs.store.equippedSkin(gs.lobbyWeapon) : 0;
         drawSoldier(0, 0f, 0f, 0f, (float) Math.PI + gs.lobbySpin, 0.02f, 0f, false, 0f, true, idle,
                 gs.lobbyWeapon, 0f, false, false, 0f, 0f);
-        drawHuman = -1;
+        drawHuman = -1; drawGunSkin = 0;
         Matrix.setIdentityM(modelMat, 0);
     }
 
@@ -1226,7 +1237,19 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
                 case Level.PK_MEDKIT: drawStatic(medkit, texWhite, modelMat, 1f, 1f, 1f, 1f, 0.2f, 0.4f, 0.3f, 0); break;
                 case Level.PK_AMMO: drawStatic(ammo, texWhite, modelMat, 1f, 1f, 1f, 1f, 0.2f, 0.4f, 0.3f, 0); break;
                 case Level.PK_GLOO: drawStatic(glooOrb, texWhite, modelMat, 1f, 1f, 1f, 1f, 0.45f, 0.6f, 0.5f, 0); break;
-                case Level.PK_COIN:
+                case Level.PK_COIN: {
+                    GxAssets.GpuMesh gm = gemMesh[HudView.gemTier(p.value)];
+                    if (gm != null) {
+                        // floating GX gem: point-down, slow spin, tilted so the "GX" table faces the player, sparkle pulse
+                        Matrix.translateM(modelMat, 0, 0f, 0.32f, 0f);
+                        Matrix.rotateM(modelMat, 0, 18f, 1f, 0f, 0f);
+                        float gsz = 0.20f + 0.03f * HudView.gemTier(p.value);
+                        Matrix.scaleM(modelMat, 0, gsz, gsz, gsz);
+                        float sp = 0.10f + 0.12f * (0.5f + 0.5f * (float) Math.sin(gs.clock * 3.1f + p.spin * 2f));
+                        drawStatic(gm, texWhite, modelMat, 1.15f, 1.15f, 1.15f, 1f, sp, 2.4f, 0.9f, 6);
+                        break;
+                    }
+                }
                     if (coinMesh != null) { drawStatic(coinMesh, texWhite, modelMat, 1.15f, 1.1f, 1f, 1f, 0.35f, 1.2f, 0.7f, 0); break; }
                     drawStatic(ammo, texWhite, modelMat, 1.4f, 1.1f, 0.3f, 1f, 0.3f, 0.6f, 0.4f, 0); break;
                 case Level.PK_FRAG:
@@ -1752,7 +1775,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         // Weapon locked to skeleton socket (hidden while skydiving / under canopy)
         if (gunHidden) return;
         Matrix.multiplyMM(gunWorld, 0, charRoot, 0, poseG, 0);
-        drawStatic(guns[wIdx], texWhite, gunWorld, tr * 1.05f, tg * 1.05f, tb * 1.05f, 1f, 0f, 0.9f, 0.25f, 0);
+        drawGun(guns[wIdx], gunWorld, drawGunSkin, tr, tg, tb);
 
         if (muzzleOn && death <= 0f && !shadowPass) {
             Matrix.setIdentityM(tmpMat, 0);
@@ -1910,6 +1933,13 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     }
 
     // ================================================================ DRAW PRIMITIVES
+    /** v11: gun with its store finish (mode 8 = luminance re-colour + clear-coat reflections) */
+    private void drawGun(GxAssets.GpuMesh m, float[] mat, int skin, float tr, float tg, float tb) {
+        if (skin <= 0) { drawStatic(m, texWhite, mat, tr * 1.05f, tg * 1.05f, tb * 1.05f, 1f, 0f, 0.9f, 0.25f, 0); return; }
+        float[] f = Store.finish(skin, gs.clock);
+        drawStatic(m, texWhite, mat, tr * f[0] * 0.8f, tg * f[1] * 0.8f, tb * f[2] * 0.8f, 1f, f[3], f[4] * 0.45f, f[5] * 0.5f, 8);
+    }
+
     private void drawStatic(GxAssets.GpuMesh m, int tex, float[] model,
                             float r, float g, float b, float a, float unlit, float spec, float rim, int mode) {
         if (m == null || m.vertexCount <= 0) return;
@@ -2015,7 +2045,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         Matrix.rotateM(tmpMat, 0, 4f * (1f - sb), 0f, 1f, 0f);
         Matrix.translateM(tmpMat, 0, 0f, -0.02f, -0.12f);
         Matrix.multiplyMM(modelMat, 0, invView, 0, tmpMat, 0);
-        drawStatic(guns[w], texWhite, modelMat, 1.05f, 1.05f, 1.05f, 1f, 0f, 0.9f, 0.25f, 0);
+        drawGun(guns[w], modelMat, gs.store != null ? gs.store.equippedSkin(w) : 0, 1f, 1f, 1f);
         if (gs.muzzleTimer > 0f) {
             Matrix.setIdentityM(tmpMat2, 0);
             Matrix.translateM(tmpMat2, 0, 0f, MUZZLE[w][0], MUZZLE[w][1]);

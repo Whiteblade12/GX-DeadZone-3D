@@ -150,6 +150,7 @@ public class HudView extends View {
         icDrive = GxAssets.loadBitmap(am, "ui/ic_drive.png");
         for (int i = 0; i < 5; i++) wpnIcons[i] = GxAssets.loadBitmap(am, "ui/wpn_" + i + ".png");
         emblem = GxAssets.loadBitmap(am, "ui/gx_emblem.jpg");
+        loadGemIcons(am);
         for (int i = 0; i < Heroes.COUNT; i++) { rHeroTiles[i] = new RectF(); heroPortrait[i] = GxAssets.loadBitmap(am, "ui/hero_" + Heroes.ID[i] + ".jpg"); }
         miniMap = loadScaled(am, "map/bharat_mini.jpg", 1);
         for (int i = 0; i < 3; i++) loadBg[i] = loadScaled(am, "ui/loading_bg_" + (i + 1) + ".jpg", 1);
@@ -210,8 +211,9 @@ public class HudView extends View {
                 case GameState.SCREEN_LOADING: drawLoading(c, w, h); break;
                 case GameState.SCREEN_LOBBY:
                     if (heroOpen) { drawHeroes(c, w, h); break; }
+                    if (storeOpen) { drawStore(c, w, h); if (royaleOpen) drawGoldRoyale(c, w, h); break; }
                     drawLobby(c, w, h);
-                    if (CrashGuard.lastCrash != null && !modePicker && !royaleOpen) {
+                    if (CrashGuard.lastCrash != null && !modePicker && !royaleOpen && !storeOpen) {
                         float uu = Math.min(w, h);
                         String msg = CrashGuard.lastCrash;
                         if (msg.length() > 110) msg = msg.substring(0, 110) + "\u2026";
@@ -464,7 +466,7 @@ public class HudView extends View {
         ui.panel(c, rf, u * 0.012f, 0, 0.75f);
         c.save();
         c.clipRect(rf);
-        String tick = "BHARAT BATTLE ROYALE v8.0  \u2022  NEW MAP: BHARAT - INDIA 2x2 KM   \u2022   33 CITIES & THEIR FAMOUS FOOD: VADA PAV, LITTI CHOKHA, JALEBI FAFDA, BIRYANI, DOSA...   \u2022   EAT = HEAL + BUFF   \u2022   TAJ MAHAL, INDIA GATE, CHARMINAR, QUTUB MINAR   \u2022   RAKSHAS BOSSES   \u2022   100+ VEHICLES   \u2022   GOLD ROYALE   ";
+        String tick = "BHARAT BATTLE ROYALE v11  \u2022  NEW MAP: BHARAT - INDIA 2x2 KM   \u2022   33 CITIES & THEIR FAMOUS FOOD: VADA PAV, LITTI CHOKHA, JALEBI FAFDA, BIRYANI, DOSA...   \u2022   EAT = HEAL + BUFF   \u2022   TAJ MAHAL, INDIA GATE, CHARMINAR, QUTUB MINAR   \u2022   RAKSHAS BOSSES   \u2022   100+ VEHICLES   \u2022   v11: GX STORE, GEMS, WEAPON SKINS & BUNDLES   ";
         tp.setTextSize(u * 0.024f);
         float tw = tp.measureText(tick);
         float off = (t * u * 0.08f) % tw;
@@ -587,9 +589,14 @@ public class HudView extends View {
         c.rotate(20f, rGoldCard.centerX(), rGoldCard.centerY());
         c.drawRect(rGoldCard.left + rGoldCard.width() * sh, rGoldCard.top - u * 0.1f, rGoldCard.left + rGoldCard.width() * sh + u * 0.03f, rGoldCard.bottom + u * 0.1f, p);
         c.restore();
-        drawChuteIcon(c, rGoldCard.left + rGoldCard.height() * 0.42f, rGoldCard.centerY(), rGoldCard.height() * 0.36f, 1 + ((int) (t * 0.7f) % 4));
-        ui.text(c, "GOLD ROYALE", rGoldCard.left + rGoldCard.height() * 0.82f, rGoldCard.top + rGoldCard.height() * 0.42f, u * 0.032f, UiKit.GOLD, Paint.Align.LEFT, false);
-        ui.text(c, "\u25CF " + gs.gold + " GOLD", rGoldCard.left + rGoldCard.height() * 0.82f, rGoldCard.top + rGoldCard.height() * 0.72f, u * 0.022f, Color.WHITE, Paint.Align.LEFT, false);
+        for (int k = 0; k < 3; k++) {
+            float gx = rGoldCard.left + rGoldCard.height() * (0.3f + k * 0.2f), gy = rGoldCard.centerY() + (float) Math.sin(t * 2f + k * 1.3f) * u * 0.006f;
+            drawGem(c, gx, gy + (k == 1 ? -u * 0.01f : u * 0.004f), rGoldCard.height() * (k == 1 ? 0.36f : 0.27f), k == 1 ? 3 : (k == 0 ? 2 : 1));
+        }
+        ui.text(c, "GX STORE", rGoldCard.left + rGoldCard.height() * 0.95f, rGoldCard.top + rGoldCard.height() * 0.4f, u * 0.034f, UiKit.GOLD, Paint.Align.LEFT, false);
+        ui.text(c, String.format(java.util.Locale.US, "%,d GEMS", gs.gold), rGoldCard.left + rGoldCard.height() * 0.95f, rGoldCard.top + rGoldCard.height() * 0.66f, u * 0.022f, Color.WHITE, Paint.Align.LEFT, false);
+        ui.text(c, gs.store != null && gs.store.canClaimDaily() ? "\u2605 FREE GEMS READY" : "SKINS \u2022 PETS \u2022 OUTFITS", rGoldCard.left + rGoldCard.height() * 0.95f, rGoldCard.top + rGoldCard.height() * 0.86f, u * 0.015f,
+                gs.store != null && gs.store.canClaimDaily() ? UiKit.CYAN : UiKit.TEXT_DIM, Paint.Align.LEFT, false);
         c.restore();
     }
 
@@ -651,7 +658,7 @@ public class HudView extends View {
         p.setShader(null);
         ui.text(c, "HEROES", w * 0.5f, h * 0.1f, u * 0.055f, UiKit.GOLD, Paint.Align.CENTER, false);
         ui.text(c, "20 BHARAT HEROES \u2022 1 ACTIVE SKILL EACH", w * 0.5f, h * 0.15f, u * 0.02f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
-        ui.text(c, "\u25CF " + gs.gold + " GOLD", w * 0.97f, h * 0.1f, u * 0.032f, Color.rgb(255, 214, 80), Paint.Align.RIGHT, false);
+        drawGemBalance(c, w * 0.97f, h * 0.09f, u * 0.03f, gs.gold);//
         // ---- roster grid 4 x 5
         float gx0 = w * 0.015f, gy0 = h * 0.165f, gw = w * 0.325f, gh = h * 0.8f;
         float tw = gw / 4f, th = gh / 5f;
@@ -694,7 +701,7 @@ public class HudView extends View {
         boolean own = gs.ownsHero(sel), eq = sel == gs.playerHuman;
         if (eq) ui.darkButton(c, rHeroAction, "SELECTED", UiKit.GOLD, pressed(rHeroAction), true);
         else if (own) ui.goldButton(c, rHeroAction, "SELECT", Heroes.NAME[sel], t, pressed(rHeroAction));
-        else ui.goldButton(c, rHeroAction, "BUY  \u25CF " + Heroes.COST[sel], gs.gold >= Heroes.COST[sel] ? "GOLD ROYALE" : "NEED " + (Heroes.COST[sel] - gs.gold) + " MORE GOLD", t, pressed(rHeroAction));
+        else ui.goldButton(c, rHeroAction, "BUY  " + Heroes.COST[sel] + " GEMS", gs.gold >= Heroes.COST[sel] ? "UNLOCK HERO" : "NEED " + (Heroes.COST[sel] - gs.gold) + " MORE GEMS", t, pressed(rHeroAction));
         if (heroMsg != null && heroMsgT > t) ui.text(c, heroMsg, w * 0.5f, h * 0.95f, u * 0.026f, UiKit.GOLD, Paint.Align.CENTER, false);
         ui.text(c, "DRAG TO ROTATE", w * 0.5f, h * 0.9f, u * 0.018f, Color.argb(150, 255, 255, 255), Paint.Align.CENTER, false);
         rHeroBack.set(w * 0.02f, h * 0.025f, w * 0.13f, h * 0.115f);
@@ -737,14 +744,416 @@ public class HudView extends View {
         }
     }
 
+
+    // ================================================================ v11 GX STORE
+    private boolean storeOpen = false;
+    private int stTab = Store.CAT_FEATURED, stPage = 0, stRarity = -1, stWeapon = -1;
+    private Store.Item stSel = null;
+    private String stMsg = null; private float stMsgT = 0f;
+    private final RectF rStBack = new RectF(), rStAction = new RectF(), rStPrev = new RectF(), rStNext = new RectF(),
+            rStClaim = new RectF(), rStRoyale = new RectF(), rStUnequip = new RectF();
+    private final RectF[] rStTabs = newRects(8), rStRar = newRects(6), rStWpn = newRects(6), rStCards = newRects(8);
+    private final Bitmap[] gemIcon = new Bitmap[5];
+    private java.util.List<Store.Item> stList = new java.util.ArrayList<Store.Item>();
+    private static final String[] GEM_TIER = {"BRONZE", "SILVER", "GOLD", "DIAMOND", "stack"};
+    private static final int[] GEM_RGB = {Color.rgb(230, 140, 70), Color.rgb(200, 214, 230), Color.rgb(255, 200, 60), Color.rgb(90, 200, 255)};
+
+    private static RectF[] newRects(int n) { RectF[] r = new RectF[n]; for (int i = 0; i < n; i++) r[i] = new RectF(); return r; }
+
+    private void loadGemIcons(android.content.res.AssetManager am) {
+        for (int i = 0; i < 5; i++) gemIcon[i] = GxAssets.loadBitmap(am, "ui/gem_" + GEM_TIER[i].toLowerCase(java.util.Locale.US) + ".png");
+    }
+
+    /** gem tier for an amount (pickups / rewards): bronze < 60, silver < 120, gold < 250, diamond above */
+    public static int gemTier(int v) { return v < 60 ? 0 : v < 120 ? 1 : v < 250 ? 2 : 3; }
+
+    /** Blender-rendered GX gem icon (falls back to a vector gem if the png is missing). tier 4 = stack */
+    private void drawGem(Canvas c, float cx, float cy, float s, int tier) {
+        Bitmap b = gemIcon[Math.max(0, Math.min(4, tier))];
+        if (b != null) {
+            rf2.set(cx - s, cy - s, cx + s, cy + s);
+            c.drawBitmap(b, null, rf2, bp);
+            return;
+        }
+        int col = GEM_RGB[Math.min(3, tier)];
+        Path g = new Path();
+        g.moveTo(cx - s * 0.8f, cy - s * 0.2f); g.lineTo(cx - s * 0.45f, cy - s * 0.6f); g.lineTo(cx + s * 0.45f, cy - s * 0.6f);
+        g.lineTo(cx + s * 0.8f, cy - s * 0.2f); g.lineTo(cx, cy + s * 0.75f); g.close();
+        p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawPath(g, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(s * 0.06f); p.setColor(Color.argb(160, 255, 255, 255)); c.drawPath(g, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** gem balance pill (icon + amount) right-aligned at (rx, cy) */
+    private void drawGemBalance(Canvas c, float rx, float cy, float size, int amount) {
+        String s = String.format(java.util.Locale.US, "%,d", amount);
+        tpMeasure.setTextSize(size);
+        float tw = tpMeasure.measureText(s);
+        rf.set(rx - tw - size * 2.4f, cy - size * 0.85f, rx, cy + size * 0.85f);
+        p.setStyle(Paint.Style.FILL); p.setColor(Color.argb(200, 8, 14, 26));
+        c.drawRoundRect(rf, size, size, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(size * 0.08f); p.setColor(Color.argb(200, 90, 200, 255));
+        c.drawRoundRect(rf, size, size, p); p.setStyle(Paint.Style.FILL);
+        drawGem(c, rf.left + size * 1.05f, cy, size * 1.05f, 3);
+        ui.text(c, s, rx - size * 0.55f, cy + size * 0.36f, size, Color.WHITE, Paint.Align.RIGHT, false);
+    }
+    private final Paint tpMeasure = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    private int rarityCol(int r) { int[] k = Store.RARITY_RGB[r]; return Color.rgb(k[0], k[1], k[2]); }
+
+    private void openStore(int tab) {
+        storeOpen = true; stTab = tab; stPage = 0; stRarity = -1; stWeapon = -1; stSel = null;
+        if (gs.sound != null) gs.sound.uiOpen();
+    }
+
+    private void refreshStoreList() {
+        Store st = gs.store;
+        if (stTab == Store.CAT_FEATURED) stList = new java.util.ArrayList<Store.Item>(st.deals());
+        else if (stTab == Store.CAT_GEMS) stList = new java.util.ArrayList<Store.Item>();
+        else stList = st.list(stTab, stRarity, stWeapon);
+        int pages = Math.max(1, (stList.size() + 7) / 8);
+        if (stPage >= pages) stPage = pages - 1;
+        if (stSel != null && stSel.cat != stTab && stTab != Store.CAT_FEATURED) stSel = null;
+        if (stSel == null && !stList.isEmpty()) stSel = stList.get(0);
+    }
+
+    /** item artwork inside rect r */
+    private void drawItemArt(Canvas c, Store.Item it, RectF r, float t) {
+        float cx = r.centerX(), cy = r.centerY(), s = Math.min(r.width(), r.height());
+        int rc = rarityCol(it.rarity);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new RadialGradient(cx, cy, s * 0.62f, new int[]{Color.argb(120, Color.red(rc), Color.green(rc), Color.blue(rc)), Color.argb(0, 0, 0, 0)}, null, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, cy, s * 0.62f, p); p.setShader(null);
+        switch (it.cat) {
+            case Store.CAT_WSKIN: drawSkinnedGun(c, it.a, it.b, cx, cy, s * 0.92f, t); break;
+            case Store.CAT_CHUTE: drawChuteIcon(c, cx, cy, s * 0.36f, it.a); break;
+            case Store.CAT_HERO: {
+                Bitmap b = heroPortrait[it.a];
+                if (b != null) { rf2.set(cx - s * 0.4f, cy - s * 0.4f, cx + s * 0.4f, cy + s * 0.4f); c.drawBitmap(b, null, rf2, bp); }
+                break;
+            }
+            case Store.CAT_BUNDLE: {
+                Store.Item ch = null, gun = null;
+                for (String id : it.bundle) { Store.Item q = gs.store.byId(id); if (q == null) continue; if (q.cat == Store.CAT_CHUTE && ch == null) ch = q; if (q.cat == Store.CAT_WSKIN && gun == null) gun = q; }
+                if (ch != null) drawChuteIcon(c, cx - s * 0.18f, cy - s * 0.1f, s * 0.26f, ch.a);
+                if (gun != null) drawSkinnedGun(c, gun.a, gun.b, cx + s * 0.08f, cy + s * 0.16f, s * 0.7f, t);
+                break;
+            }
+            default:
+                if (itemArt != null) itemArt.draw(c, it, r, t);
+                else drawGem(c, cx, cy, s * 0.3f, Math.min(3, it.rarity));
+        }
+    }
+
+    /** later systems (wardrobe / pets) plug their card art in here */
+    public interface ItemArt { void draw(Canvas c, Store.Item it, RectF r, float t); }
+    public ItemArt itemArt = null;
+
+    private final Paint gunPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    /** weapon icon with the skin finish applied (multiply tint + animated sheen) */
+    private void drawSkinnedGun(Canvas c, int w, int skin, float cx, float cy, float s, float t) {
+        Bitmap b = wpnIcons[Math.max(0, Math.min(4, w))];
+        float[] fin = Store.finish(skin, t);
+        int col = Color.rgb(clamp255(fin[0] * 150f + fin[3] * 120f), clamp255(fin[1] * 150f + fin[3] * 120f), clamp255(fin[2] * 150f + fin[3] * 120f));
+        float hh = s * 0.42f, ww = hh * (b != null ? b.getWidth() / (float) b.getHeight() : 2.4f);
+        if (ww > s * 0.95f) { hh *= s * 0.95f / ww; ww = s * 0.95f; }
+        rf2.set(cx - ww * 0.5f, cy - hh * 0.5f, cx + ww * 0.5f, cy + hh * 0.5f);
+        if (b == null) { p.setColor(col); c.drawRoundRect(rf2, hh * 0.2f, hh * 0.2f, p); return; }
+        gunPaint.setColorFilter(skin == 0 ? null : new android.graphics.LightingColorFilter(col, fin[3] > 0.1f ? Color.rgb(clamp255(fin[3] * 90f * fin[0]), clamp255(fin[3] * 90f * fin[1]), clamp255(fin[3] * 90f * fin[2])) : 0));
+        c.drawBitmap(b, null, rf2, gunPaint);
+        gunPaint.setColorFilter(null);
+    }
+    private static int clamp255(float v) { return v < 0 ? 0 : v > 255 ? 255 : (int) v; }
+
+    private void drawStore(Canvas c, int w, int h) {
+        float u = Math.min(w, h), t = gs.clock;
+        Store st = gs.store;
+        refreshStoreList();
+        // backdrop
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(0, 0, w, h, new int[]{Color.rgb(8, 12, 26), Color.rgb(18, 10, 34), Color.rgb(4, 18, 30)}, null, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, p); p.setShader(null);
+        p.setColor(Color.argb(18, 120, 200, 255));
+        for (int i = -4; i < 30; i++) { float x = i * u * 0.12f + (t * 6f % (u * 0.12f)); c.drawLine(x, 0, x - h * 0.6f, h, p); }
+        // header
+        rStBack.set(w * 0.015f, h * 0.03f, w * 0.115f, h * 0.115f);
+        ui.darkButton(c, rStBack, "BACK", UiKit.TEXT, pressed(rStBack), false);
+        drawGem(c, w * 0.15f, h * 0.072f, u * 0.042f, 4);
+        ui.text(c, "GX STORE", w * 0.18f, h * 0.088f, u * 0.05f, UiKit.GOLD, Paint.Align.LEFT, false);
+        drawGemBalance(c, w * 0.985f, h * 0.072f, u * 0.03f, gs.gold);
+        boolean canClaim = st.canClaimDaily();
+        tpMeasure.setTextSize(u * 0.03f);
+        float balW = tpMeasure.measureText(String.format(java.util.Locale.US, "%,d", gs.gold)) + u * 0.075f;
+        rStClaim.set(w * 0.985f - balW - u * 0.26f, h * 0.035f, w * 0.985f - balW - u * 0.02f, h * 0.11f);
+        if (canClaim) ui.goldButton(c, rStClaim, "FREE +" + Store.DAILY_GEMS, "DAILY GEMS", t, pressed(rStClaim));
+        else {
+            int s = Store.secondsToReset();
+            ui.darkButton(c, rStClaim, String.format(java.util.Locale.US, "NEXT %02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60), UiKit.TEXT_DIM, false, false);
+        }
+        // tabs (left rail)
+        float ty = h * 0.15f, th = (h * 0.83f) / 8f;
+        for (int i = 0; i < 8; i++) {
+            RectF r = rStTabs[i];
+            r.set(w * 0.015f, ty + i * th, w * 0.165f, ty + (i + 1) * th - u * 0.01f);
+            boolean on = stTab == i;
+            ui.panel(c, r, u * 0.012f, on ? UiKit.GOLD : 0, on ? 1f : (pressed(r) ? 0.95f : 0.7f));
+            if (on) { p.setColor(UiKit.GOLD); c.drawRect(r.left, r.top + u * 0.01f, r.left + u * 0.007f, r.bottom - u * 0.01f, p); }
+            ui.text(c, Store.TABS[i], r.left + u * 0.03f, r.centerY() + u * 0.009f, u * 0.0215f, on ? Color.WHITE : UiKit.TEXT_DIM, Paint.Align.LEFT, false);
+            int cat = i;
+            if (cat != Store.CAT_FEATURED && cat != Store.CAT_GEMS) {
+                int tot = st.count(cat);
+                if (tot > 0) ui.text(c, st.ownedCount(cat) + "/" + tot, r.right - u * 0.015f, r.centerY() + u * 0.008f, u * 0.015f, UiKit.TEXT_DIM, Paint.Align.RIGHT, false);
+            }
+        }
+        // content area
+        float cx0 = w * 0.18f, cx1 = w * 0.665f, cy0 = h * 0.15f;
+        for (RectF r : rStRar) r.setEmpty();
+        for (RectF r : rStWpn) r.setEmpty();
+        for (RectF r : rStCards) r.setEmpty();
+        rStRoyale.setEmpty(); rStPrev.setEmpty(); rStNext.setEmpty();
+        if (stTab == Store.CAT_GEMS) { drawGemsTab(c, w, h, cx0, cy0, cx1, u, t); drawStoreMsg(c, w, h, u); return; }
+        float gridTop = cy0;
+        if (stTab == Store.CAT_FEATURED) {
+            // GX Royale banner + deal header
+            rStRoyale.set(cx0, cy0, cx1, cy0 + h * 0.2f);
+            c.save();
+            if (pressed(rStRoyale)) c.scale(0.98f, 0.98f, rStRoyale.centerX(), rStRoyale.centerY());
+            ui.panel(c, rStRoyale, u * 0.02f, UiKit.GOLD, 0.95f);
+            p.setShader(new LinearGradient(rStRoyale.left, 0, rStRoyale.right, 0, new int[]{Color.argb(170, 140, 60, 0), Color.argb(60, 255, 210, 60), Color.argb(170, 30, 80, 160)}, null, Shader.TileMode.CLAMP));
+            c.drawRect(rStRoyale.left + 3, rStRoyale.top + 3, rStRoyale.right - 3, rStRoyale.bottom - 3, p); p.setShader(null);
+            for (int k = 0; k < 4; k++) drawGem(c, rStRoyale.left + rStRoyale.height() * (0.5f + k * 0.42f), rStRoyale.centerY() + (float) Math.sin(t * 2f + k) * u * 0.008f, rStRoyale.height() * 0.3f, k);
+            float tx = rStRoyale.left + rStRoyale.height() * 2.25f;
+            ui.text(c, "GX ROYALE LUCKY DRAW", tx, rStRoyale.top + rStRoyale.height() * 0.42f, u * 0.036f, UiKit.GOLD, Paint.Align.LEFT, false);
+            ui.text(c, "SPIN FOR PREMIUM PARACHUTES & GEMS \u2022 " + GameState.ROYALE_COST + " GEMS / SPIN", tx, rStRoyale.top + rStRoyale.height() * 0.7f, u * 0.019f, Color.WHITE, Paint.Align.LEFT, false);
+            c.restore();
+            int s = Store.secondsToReset();
+            ui.text(c, "DAILY DEALS", cx0, cy0 + h * 0.255f, u * 0.028f, Color.WHITE, Paint.Align.LEFT, false);
+            ui.text(c, String.format(java.util.Locale.US, "REFRESH IN %02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60), cx1, cy0 + h * 0.255f, u * 0.019f, UiKit.CYAN, Paint.Align.RIGHT, false);
+            gridTop = cy0 + h * 0.28f;
+        } else {
+            // rarity filter chips
+            float fx = cx0, fh = h * 0.065f;
+            String[] lab = {"ALL", "COMMON", "RARE", "EPIC", "LEGEND", "MYTHIC"};
+            float fw = (cx1 - cx0) / 6f;
+            for (int i = 0; i < 6; i++) {
+                RectF r = rStRar[i];
+                r.set(fx + i * fw, cy0, fx + (i + 1) * fw - u * 0.008f, cy0 + fh);
+                boolean on = stRarity == i - 1;
+                int col = i == 0 ? UiKit.TEXT : rarityCol(i - 1);
+                ui.panel(c, r, u * 0.008f, on ? col : 0, on ? 1f : 0.6f);
+                ui.text(c, lab[i], r.centerX(), r.centerY() + u * 0.007f, u * 0.0175f, on ? col : UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+            }
+            gridTop = cy0 + fh + u * 0.015f;
+            if (stTab == Store.CAT_WSKIN) {
+                String[] wl = {"ALL GUNS", "G18", "M1887", "MP40", "SCAR", "AWM"};
+                for (int i = 0; i < 6; i++) {
+                    RectF r = rStWpn[i];
+                    r.set(fx + i * fw, gridTop, fx + (i + 1) * fw - u * 0.008f, gridTop + fh);
+                    boolean on = stWeapon == i - 1;
+                    ui.panel(c, r, u * 0.008f, on ? UiKit.CYAN : 0, on ? 1f : 0.6f);
+                    ui.text(c, wl[i], r.centerX(), r.centerY() + u * 0.007f, u * 0.0175f, on ? UiKit.CYAN : UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+                }
+                gridTop += fh + u * 0.015f;
+            }
+        }
+        // card grid 4 x 2
+        float gridBot = h * 0.88f;
+        float cw = (cx1 - cx0) / 4f, ch = (gridBot - gridTop) / 2f;
+        int start = stPage * 8;
+        if (stList.isEmpty()) {
+            ui.text(c, stTab == Store.CAT_OUTFIT || stTab == Store.CAT_PET ? "NEW COLLECTION ARRIVING IN THE NEXT DROP" : "NOTHING MATCHES THIS FILTER",
+                    (cx0 + cx1) * 0.5f, (gridTop + gridBot) * 0.5f, u * 0.026f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+        }
+        for (int k = 0; k < 8 && start + k < stList.size(); k++) {
+            Store.Item it = stList.get(start + k);
+            RectF r = rStCards[k];
+            int col = k % 4, row = k / 4;
+            r.set(cx0 + col * cw, gridTop + row * ch, cx0 + (col + 1) * cw - u * 0.012f, gridTop + (row + 1) * ch - u * 0.012f);
+            drawStoreCard(c, it, r, it == stSel, u, t);
+        }
+        // pager
+        int pages = Math.max(1, (stList.size() + 7) / 8);
+        if (pages > 1) {
+            rStPrev.set(cx0, h * 0.895f, cx0 + w * 0.08f, h * 0.975f);
+            rStNext.set(cx1 - w * 0.08f, h * 0.895f, cx1, h * 0.975f);
+            ui.darkButton(c, rStPrev, "\u25C0", stPage > 0 ? UiKit.TEXT : UiKit.TEXT_DIM, pressed(rStPrev), false);
+            ui.darkButton(c, rStNext, "\u25B6", stPage < pages - 1 ? UiKit.TEXT : UiKit.TEXT_DIM, pressed(rStNext), false);
+            ui.text(c, "PAGE " + (stPage + 1) + " / " + pages + "  \u2022  " + stList.size() + " ITEMS", (cx0 + cx1) * 0.5f, h * 0.945f, u * 0.02f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+        }
+        drawStorePreview(c, w, h, u, t);
+        drawStoreMsg(c, w, h, u);
+    }
+
+    private void drawStoreCard(Canvas c, Store.Item it, RectF r, boolean sel, float u, float t) {
+        Store st = gs.store;
+        int rc = rarityCol(it.rarity);
+        boolean own = st.owns(it), eq = own && st.equipped(it);
+        c.save();
+        if (pressed(r)) c.scale(0.96f, 0.96f, r.centerX(), r.centerY());
+        ui.panel(c, r, u * 0.012f, sel ? UiKit.GOLD : rc, sel ? 1f : 0.85f);
+        // rarity strip
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(0, r.bottom - r.height() * 0.3f, 0, r.bottom, new int[]{Color.argb(0, 0, 0, 0), Color.argb(150, Color.red(rc), Color.green(rc), Color.blue(rc))}, null, Shader.TileMode.CLAMP));
+        c.drawRect(r.left + 2, r.bottom - r.height() * 0.3f, r.right - 2, r.bottom - 2, p); p.setShader(null);
+        p.setColor(rc); c.drawRect(r.left + u * 0.01f, r.bottom - u * 0.006f, r.right - u * 0.01f, r.bottom - 2, p);
+        rf.set(r.left, r.top + r.height() * 0.06f, r.right, r.top + r.height() * 0.66f);
+        drawItemArt(c, it, new RectF(rf), t);
+        String nm = it.name.length() > 20 ? it.name.substring(0, 19) + "\u2026" : it.name;
+        ui.text(c, nm, r.centerX(), r.top + r.height() * 0.75f, u * 0.0165f, Color.WHITE, Paint.Align.CENTER, false);
+        int d = st.dealDiscount(it);
+        if (own) ui.text(c, eq ? "\u2713 EQUIPPED" : "OWNED", r.centerX(), r.top + r.height() * 0.9f, u * 0.017f, eq ? UiKit.GOLD : UiKit.CYAN, Paint.Align.CENTER, false);
+        else {
+            String pr = String.format(java.util.Locale.US, "%,d", st.price(it));
+            tpMeasure.setTextSize(u * 0.02f);
+            float tw = tpMeasure.measureText(pr);
+            drawGem(c, r.centerX() - tw * 0.5f - u * 0.016f, r.top + r.height() * 0.875f, u * 0.017f, 3);
+            ui.text(c, pr, r.centerX() + u * 0.006f, r.top + r.height() * 0.9f, u * 0.02f, gs.gold >= st.price(it) ? Color.WHITE : Color.rgb(255, 120, 110), Paint.Align.CENTER, false);
+        }
+        ui.text(c, Store.RARITY[it.rarity], r.left + u * 0.012f, r.top + u * 0.026f, u * 0.0125f, rc, Paint.Align.LEFT, false);
+        if (d > 0 && !own) {
+            rf.set(r.right - u * 0.075f, r.top + u * 0.008f, r.right - u * 0.008f, r.top + u * 0.04f);
+            p.setColor(Color.rgb(230, 40, 60)); c.drawRoundRect(rf, u * 0.01f, u * 0.01f, p);
+            ui.text(c, "-" + d + "%", rf.centerX(), rf.centerY() + u * 0.007f, u * 0.018f, Color.WHITE, Paint.Align.CENTER, false);
+        }
+        c.restore();
+    }
+
+    private void drawStorePreview(Canvas c, int w, int h, float u, float t) {
+        Store st = gs.store;
+        RectF pan = new RectF(w * 0.68f, h * 0.15f, w * 0.985f, h * 0.975f);
+        rStAction.setEmpty(); rStUnequip.setEmpty();
+        if (stSel == null) { ui.panel(c, pan, u * 0.02f, 0, 0.6f); return; }
+        Store.Item it = stSel;
+        int rc = rarityCol(it.rarity);
+        ui.panel(c, pan, u * 0.02f, rc, 0.95f);
+        // stage
+        RectF stage = new RectF(pan.left + u * 0.02f, pan.top + u * 0.02f, pan.right - u * 0.02f, pan.top + pan.height() * 0.5f);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(0, stage.top, 0, stage.bottom, new int[]{Color.argb(140, Color.red(rc) / 3, Color.green(rc) / 3, Color.blue(rc) / 3), Color.argb(200, 6, 8, 14)}, null, Shader.TileMode.CLAMP));
+        c.drawRoundRect(stage, u * 0.015f, u * 0.015f, p); p.setShader(null);
+        p.setColor(Color.argb(60, Color.red(rc), Color.green(rc), Color.blue(rc)));
+        c.drawOval(stage.centerX() - stage.width() * 0.35f, stage.bottom - stage.height() * 0.16f, stage.centerX() + stage.width() * 0.35f, stage.bottom - stage.height() * 0.04f, p);
+        c.save();
+        float bob = (float) Math.sin(t * 1.8f) * u * 0.008f;
+        c.translate(0, bob);
+        drawItemArt(c, it, stage, t);
+        c.restore();
+        // info
+        float x = pan.left + u * 0.03f, y = stage.bottom + u * 0.05f;
+        ui.text(c, Store.RARITY[it.rarity], x, y, u * 0.018f, rc, Paint.Align.LEFT, false);
+        ui.text(c, it.name, x, y + u * 0.045f, u * (it.name.length() > 18 ? 0.026f : 0.032f), Color.WHITE, Paint.Align.LEFT, false);
+        ui.text(c, it.desc, x, y + u * 0.08f, u * 0.0165f, UiKit.TEXT_DIM, Paint.Align.LEFT, false);
+        if (it.cat == Store.CAT_BUNDLE) {
+            int sum = 0; for (String id : it.bundle) { Store.Item q = st.byId(id); if (q != null) sum += q.price; }
+            ui.text(c, it.bundle.length + " ITEMS \u2022 WORTH " + String.format(java.util.Locale.US, "%,d", sum) + " GEMS", x, y + u * 0.11f, u * 0.017f, UiKit.CYAN, Paint.Align.LEFT, false);
+        } else if (it.cat == Store.CAT_WSKIN) {
+            ui.text(c, "EQUIPPED ON " + Store.WEAPON_SHORT[it.a] + ": " + Store.WSKIN_NAME[st.equippedSkin(it.a)], x, y + u * 0.11f, u * 0.017f, UiKit.CYAN, Paint.Align.LEFT, false);
+        }
+        // action
+        boolean own = st.owns(it), eq = own && st.equipped(it);
+        rStAction.set(pan.left + u * 0.03f, pan.bottom - u * 0.115f, pan.right - u * 0.03f, pan.bottom - u * 0.03f);
+        if (eq) {
+            if (it.cat == Store.CAT_WSKIN && it.b != 0) {
+                rStUnequip.set(rStAction);
+                rStAction.setEmpty();
+                ui.darkButton(c, rStUnequip, "\u2713 EQUIPPED \u2022 TAP TO REMOVE", UiKit.GOLD, pressed(rStUnequip), true);
+            } else ui.darkButton(c, rStAction, "\u2713 EQUIPPED", UiKit.GOLD, false, true);
+        } else if (own) ui.darkButton(c, rStAction, "EQUIP", UiKit.CYAN, pressed(rStAction), true);
+        else {
+            int pr = st.price(it), d = st.dealDiscount(it);
+            String sub = gs.gold >= pr ? (d > 0 ? "DEAL -" + d + "%  (WAS " + it.price + ")" : "TAP TO BUY & EQUIP") : "NEED " + (pr - gs.gold) + " MORE GEMS";
+            ui.goldButton(c, rStAction, "BUY  " + String.format(java.util.Locale.US, "%,d", pr), sub, t, pressed(rStAction));
+            drawGem(c, rStAction.left + rStAction.height() * 0.55f, rStAction.centerY(), rStAction.height() * 0.42f, 3);
+        }
+    }
+
+    private void drawGemsTab(Canvas c, int w, int h, float cx0, float cy0, float cx1, float u, float t) {
+        Store st = gs.store;
+        ui.text(c, "GX GEMS", cx0, cy0 + u * 0.04f, u * 0.036f, Color.WHITE, Paint.Align.LEFT, false);
+        ui.text(c, "Collect gems in matches - spend them on outfits, skins, pets, heroes & parachutes. No real money, ever.", cx0, cy0 + u * 0.075f, u * 0.0175f, UiKit.TEXT_DIM, Paint.Align.LEFT, false);
+        String[] how = {"LOOT PICKUPS \u2022 HOUSES & STALLS", "BIG PICKUPS \u2022 CRATES & RAKSHAS LOOT", "MATCH REWARD \u2022 KILLS + PLACEMENT", "BRAVO WIN \u2022 +300 \u2022 RAKSHAS KILL +250"};
+        String[] val = {"40 - 59", "60 - 119", "120 - 249", "250+"};
+        float top = cy0 + u * 0.11f, cw = (w * 0.985f - cx0) / 4f, chh = h * 0.42f;
+        for (int k = 0; k < 4; k++) {
+            RectF r = new RectF(cx0 + k * cw, top, cx0 + (k + 1) * cw - u * 0.015f, top + chh);
+            ui.panel(c, r, u * 0.015f, GEM_RGB[k], 0.9f);
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new RadialGradient(r.centerX(), r.top + chh * 0.4f, chh * 0.4f, new int[]{Color.argb(110, Color.red(GEM_RGB[k]), Color.green(GEM_RGB[k]), Color.blue(GEM_RGB[k])), 0}, null, Shader.TileMode.CLAMP));
+            c.drawCircle(r.centerX(), r.top + chh * 0.4f, chh * 0.4f, p); p.setShader(null);
+            drawGem(c, r.centerX(), r.top + chh * 0.4f + (float) Math.sin(t * 2.2f + k) * u * 0.01f, chh * 0.3f, k);
+            ui.text(c, GEM_TIER[k] + " GEM", r.centerX(), r.top + chh * 0.8f, u * 0.026f, GEM_RGB[k], Paint.Align.CENTER, false);
+            ui.text(c, val[k] + " GEMS", r.centerX(), r.top + chh * 0.88f, u * 0.019f, Color.WHITE, Paint.Align.CENTER, false);
+            ui.text(c, how[k], r.centerX(), r.top + chh * 0.95f, u * 0.0125f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+        }
+        RectF bx = new RectF(cx0, top + chh + u * 0.03f, w * 0.985f, h * 0.975f);
+        ui.panel(c, bx, u * 0.015f, UiKit.GOLD, 0.9f);
+        drawGem(c, bx.left + bx.height() * 0.55f, bx.centerY(), bx.height() * 0.4f, 4);
+        float tx = bx.left + bx.height() * 1.15f;
+        ui.text(c, "DAILY FREE GEMS \u2022 +" + Store.DAILY_GEMS, tx, bx.top + bx.height() * 0.32f, u * 0.03f, UiKit.GOLD, Paint.Align.LEFT, false);
+        ui.text(c, "Come back every day - deals refresh and a free gem pack waits for you.", tx, bx.top + bx.height() * 0.52f, u * 0.0175f, Color.WHITE, Paint.Align.LEFT, false);
+        ui.text(c, "LAST MATCH: +" + gs.lastGoldAward + " GEMS", tx, bx.top + bx.height() * 0.72f, u * 0.0175f, UiKit.CYAN, Paint.Align.LEFT, false);
+    }
+
+    private void drawStoreMsg(Canvas c, int w, int h, float u) {
+        if (stMsg == null || gs.clock > stMsgT) return;
+        float a = Math.min(1f, (stMsgT - gs.clock) * 2f);
+        tpMeasure.setTextSize(u * 0.026f);
+        float tw = tpMeasure.measureText(stMsg) * 0.5f + u * 0.04f;
+        rf.set(w * 0.5f - tw, h * 0.47f, w * 0.5f + tw, h * 0.56f);
+        p.setStyle(Paint.Style.FILL); p.setColor(Color.argb((int) (230 * a), 10, 14, 24));
+        c.drawRoundRect(rf, u * 0.02f, u * 0.02f, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.003f); p.setColor(Color.argb((int) (255 * a), 255, 196, 54));
+        c.drawRoundRect(rf, u * 0.02f, u * 0.02f, p); p.setStyle(Paint.Style.FILL);
+        ui.text(c, stMsg, w * 0.5f, h * 0.527f, u * 0.026f, Color.argb((int) (255 * a), 255, 255, 255), Paint.Align.CENTER, false);
+    }
+
+    private void storeMsg(String s) { stMsg = s; stMsgT = gs.clock + 2.2f; }
+
+    private RectF[] storeButtons() {
+        java.util.ArrayList<RectF> b = new java.util.ArrayList<RectF>(40);
+        b.add(rStBack); b.add(rStClaim); b.add(rStAction); b.add(rStUnequip); b.add(rStPrev); b.add(rStNext); b.add(rStRoyale);
+        for (RectF r : rStTabs) b.add(r);
+        for (RectF r : rStRar) b.add(r);
+        for (RectF r : rStWpn) b.add(r);
+        for (RectF r : rStCards) b.add(r);
+        return b.toArray(new RectF[0]);
+    }
+
+    private void onStoreButton(RectF b) {
+        Store st = gs.store;
+        if (b == rStBack) { storeOpen = false; back(); return; }
+        if (b == rStClaim) {
+            if (st.claimDaily()) { storeMsg("+" + Store.DAILY_GEMS + " FREE GEMS COLLECTED!"); if (gs.sound != null) { gs.sound.playCoin(); gs.sound.playBell(1.3f); } }
+            return;
+        }
+        if (b == rStRoyale) { royaleOpen = true; royaleTarget = -1; if (gs.sound != null) gs.sound.uiOpen(); return; }
+        for (int i = 0; i < 8; i++) if (b == rStTabs[i]) { if (stTab != i) { stTab = i; stPage = 0; stRarity = -1; stWeapon = -1; stSel = null; } if (gs.sound != null) gs.sound.uiSwitch(); return; }
+        for (int i = 0; i < 6; i++) if (b == rStRar[i]) { stRarity = i - 1; stPage = 0; stSel = null; click(); return; }
+        for (int i = 0; i < 6; i++) if (b == rStWpn[i]) { stWeapon = i - 1; stPage = 0; stSel = null; click(); return; }
+        if (b == rStPrev) { if (stPage > 0) { stPage--; click(); } return; }
+        if (b == rStNext) { if ((stPage + 1) * 8 < stList.size()) { stPage++; click(); } return; }
+        for (int k = 0; k < 8; k++) if (b == rStCards[k]) {
+            int idx = stPage * 8 + k;
+            if (idx < stList.size()) { stSel = stList.get(idx); if (gs.sound != null) gs.sound.uiSwitch(); }
+            return;
+        }
+        if (b == rStUnequip && stSel != null && stSel.cat == Store.CAT_WSKIN) { st.unequipWeaponSkin(stSel.a); click(); return; }
+        if (b == rStAction && stSel != null) {
+            if (st.owns(stSel)) { if (!st.equipped(stSel)) { st.equip(stSel); storeMsg("EQUIPPED " + stSel.name); confirm(); } return; }
+            int r = st.buy(stSel);
+            if (r == 2) { storeMsg("NOT ENOUGH GEMS \u2022 PLAY MATCHES TO EARN MORE"); if (gs.sound != null) gs.sound.uiBack(); }
+            else if (r == 0) { storeMsg("UNLOCKED " + stSel.name + "!"); confirm(); if (gs.sound != null) { gs.sound.playCoin(); gs.sound.playBell(1.2f); } }
+        }
+    }
+
     private void drawGoldRoyale(Canvas c, int w, int h) {
         float u = Math.min(w, h);
         c.drawColor(Color.argb(205, 4, 5, 10));
         float now = (System.nanoTime() - royaleStartNs) / 1e9f;
         boolean spinning = royaleTarget >= 0 && now < ROYALE_SPIN_S;
-        ui.text(c, "GOLD ROYALE", w * 0.5f, h * 0.11f, u * 0.06f, UiKit.GOLD, Paint.Align.CENTER, false);
-        ui.text(c, "LUCKY DRAW \u2022 PREMIUM PARACHUTES & GOLD", w * 0.5f, h * 0.16f, u * 0.022f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
-        ui.text(c, "\u25CF " + gs.gold + " GOLD", w * 0.97f, h * 0.1f, u * 0.032f, Color.rgb(255, 214, 80), Paint.Align.RIGHT, false);
+        ui.text(c, "GX ROYALE", w * 0.5f, h * 0.11f, u * 0.06f, UiKit.GOLD, Paint.Align.CENTER, false);
+        ui.text(c, "LUCKY DRAW \u2022 PREMIUM PARACHUTES & GEMS", w * 0.5f, h * 0.16f, u * 0.022f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+        drawGemBalance(c, w * 0.97f, h * 0.09f, u * 0.03f, gs.gold);//
         // prize ring
         float rcx = w * 0.36f, rcy = h * 0.52f, R = h * 0.25f;
         int n = GameState.ROYALE_PRIZES.length;
@@ -783,7 +1192,7 @@ public class HudView extends View {
         else if (((int) (now * 14f)) != ((int) ((now - 0.016f) * 14f)) && gs.sound != null && now < ROYALE_SPIN_S * 0.8f) gs.sound.uiSwitch();
         // spin button
         rRoyaleSpin.set(rcx - w * 0.11f, h * 0.88f, rcx + w * 0.11f, h * 0.97f);
-        ui.goldButton(c, rRoyaleSpin, spinning ? "SPINNING..." : "SPIN", GameState.ROYALE_COST + " GOLD", gs.clock, pressed(rRoyaleSpin));
+        ui.goldButton(c, rRoyaleSpin, spinning ? "SPINNING..." : "SPIN", GameState.ROYALE_COST + " GEMS", gs.clock, pressed(rRoyaleSpin));
         // parachute wardrobe
         RectF pan = new RectF(w * 0.64f, h * 0.2f, w * 0.97f, h * 0.86f);
         ui.panel(c, pan, u * 0.02f, UiKit.GOLD, 0.92f);
@@ -1981,7 +2390,7 @@ public class HudView extends View {
         }
         if (gs.drivingVehicle == null && gs.nearKiosk != null) {
             rShopBtn.set(w * 0.40f, ctxY, w * 0.60f, ctxY + h * 0.1f);
-            ui.goldButton(c, rShopBtn, "GX SHOP", gs.coins + " COINS", gs.clock, pressed(rShopBtn));
+            ui.goldButton(c, rShopBtn, "GX SHOP", gs.coins + " GEMS", gs.clock, pressed(rShopBtn));
             ctxY -= h * 0.12f;
         }
         rEatBtn.setEmpty();
@@ -2070,15 +2479,10 @@ public class HudView extends View {
         float cx = rMinimap.left, cy = rMinimap.bottom + u * 0.105f;
         float pop = 1f + Math.min(1f, gs.coinFlash) * 0.25f;
         rf.set(cx, cy - u * 0.032f, cx + u * 0.19f, cy + u * 0.012f);
-        ui.panel(c, rf, u * 0.01f, UiKit.GOLD, 0.85f);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(Color.rgb(255, 196, 40));
-        float cr = u * 0.014f * pop;
-        c.drawCircle(cx + u * 0.022f, cy - u * 0.01f, cr, p);
-        p.setColor(Color.rgb(200, 130, 10));
-        c.drawCircle(cx + u * 0.022f, cy - u * 0.01f, cr * 0.6f, p);
-        ui.text(c, String.valueOf(gs.coins), cx + u * 0.045f, cy - u * 0.0f, u * 0.026f * pop, gs.coinFlash > 0f ? Color.rgb(255, 236, 120) : Color.WHITE, Paint.Align.LEFT, false);
-        ui.text(c, "COINS", rf.right - u * 0.008f, cy - u * 0.002f, u * 0.014f, UiKit.TEXT_DIM, Paint.Align.RIGHT, false);
+        ui.panel(c, rf, u * 0.01f, UiKit.CYAN, 0.85f);
+        drawGem(c, cx + u * 0.022f, cy - u * 0.01f, u * 0.02f * pop, gemTier(gs.coins / 4));
+        ui.text(c, String.valueOf(gs.coins), cx + u * 0.045f, cy - u * 0.0f, u * 0.026f * pop, gs.coinFlash > 0f ? Color.rgb(160, 236, 255) : Color.WHITE, Paint.Align.LEFT, false);
+        ui.text(c, "GEMS", rf.right - u * 0.008f, cy - u * 0.002f, u * 0.014f, UiKit.TEXT_DIM, Paint.Align.RIGHT, false);
 
         // vehicle info
         if (gs.drivingVehicle != null) {
@@ -2106,7 +2510,7 @@ public class HudView extends View {
                 c.drawRect(rf, p);
                 p.setShader(null);
                 ui.text(c, "\u26A0 RAKSHAS HAVE AWAKENED \u26A0", w * 0.5f, h * 0.37f, u * 0.05f * pulse + u * 0.01f, Color.argb((int) (255 * a), 255, 70, 50), Paint.Align.CENTER, false);
-                ui.text(c, "TWO DEMONS ROAM BHARAT \u2022 KILL ONE FOR +250 GOLD", w * 0.5f, h * 0.405f, u * 0.022f, Color.argb((int) (230 * a), 255, 220, 200), Paint.Align.CENTER, false);
+                ui.text(c, "TWO DEMONS ROAM BHARAT \u2022 KILL ONE FOR +250 GEMS", w * 0.5f, h * 0.405f, u * 0.022f, Color.argb((int) (230 * a), 255, 220, 200), Paint.Align.CENTER, false);
             }
             Rakshas.Mon best = null; float bd = 1e9f;
             for (int i = 0; i < rk.mons.size(); i++) {
@@ -2135,7 +2539,7 @@ public class HudView extends View {
         RectF pan = new RectF(w * 0.12f, h * 0.08f, w * 0.88f, h * 0.94f);
         ui.panel(c, pan, u * 0.02f, UiKit.GOLD, 0.97f);
         ui.text(c, "GX SHOP TERMINAL", pan.left + u * 0.04f, pan.top + u * 0.065f, u * 0.042f, UiKit.GOLD, Paint.Align.LEFT, false);
-        ui.text(c, "\u25CF " + gs.coins + " COINS", pan.right - u * 0.11f, pan.top + u * 0.062f, u * 0.034f, Color.rgb(255, 214, 80), Paint.Align.RIGHT, false);
+        ui.text(c, "\u25C6 " + gs.coins + " GEMS", pan.right - u * 0.11f, pan.top + u * 0.062f, u * 0.034f, Color.rgb(255, 214, 80), Paint.Align.RIGHT, false);
         rShopClose.set(pan.right - u * 0.095f, pan.top + u * 0.015f, pan.right - u * 0.02f, pan.top + u * 0.09f);
         ui.darkButton(c, rShopClose, "X", UiKit.RED, pressed(rShopClose), false);
         int cols = 4, n = rShopItem.length, rows = (n + cols - 1) / cols;
@@ -2335,7 +2739,7 @@ public class HudView extends View {
         }
         if (gs.lastGoldAward > 0) {
             float k = Math.max(0f, Math.min(1f, endT() * 2f - 1.6f));
-            ui.text(c, "+" + gs.lastGoldAward + " GOLD  \u2022  " + gs.coinsEarnedTotal + " COINS EARNED  \u2022  GOLD ROYALE IN LOBBY", w * 0.5f, h * 0.69f, u * 0.026f,
+            ui.text(c, "+" + gs.lastGoldAward + " GEMS ADDED TO WALLET  \u2022  " + gs.coinsEarnedTotal + " GEMS LOOTED  \u2022  SPEND THEM IN THE GX STORE", w * 0.5f, h * 0.69f, u * 0.026f,
                     Color.argb((int) (255 * k), 255, 205, 60), Paint.Align.CENTER, false);
         }
         if (gs.score >= gs.highScore && gs.score > 0) ui.text(c, "NEW BEST SCORE!", w * 0.5f, h * 0.73f, u * 0.024f, UiKit.GOLD, Paint.Align.CENTER, false);
@@ -2430,7 +2834,7 @@ public class HudView extends View {
             downRect = null;
             for (RectF r : candidates) if (r != null && !r.isEmpty() && r.contains(x, y)) { downRect = r; break; }
             // drags
-            if (sc == GameState.SCREEN_LOBBY && !modePicker && !royaleOpen && downRect == null && x > w * 0.3f && x < w * 0.68f) {
+            if (sc == GameState.SCREEN_LOBBY && !modePicker && !royaleOpen && !storeOpen && downRect == null && x > w * 0.3f && x < w * 0.68f) {
                 lobbyDragPtr = ev.getPointerId(ev.getActionIndex());
                 lobbyDragX = x;
             }
@@ -2507,6 +2911,7 @@ public class HudView extends View {
                     return b;
                 }
                 if (royaleOpen) return new RectF[]{rRoyaleBack, rRoyaleSpin, rSkinBtn[0], rSkinBtn[1], rSkinBtn[2], rSkinBtn[3], rSkinBtn[4]};
+                if (storeOpen) return storeButtons();
                 return new RectF[]{rStart, rModeCard, rGoldCard, rHeroCard, rSettings, rSound, rHowTo, rLanTile, rTrainTile, rHudTile, rSetTile,
                         rWeaponChips[0], rWeaponChips[1], rWeaponChips[2], rWeaponChips[3], rWeaponChips[4], rPlayerCard};
             case GameState.SCREEN_HOWTO: return new RectF[]{rBack};
@@ -2535,7 +2940,7 @@ public class HudView extends View {
                 if (b == rHeroAction) {
                     int sel = gs.heroPreview < 0 ? gs.playerHuman : gs.heroPreview;
                     int r = gs.buyOrSelectHero(sel);
-                    if (r < 0) { heroMsg = "NOT ENOUGH GOLD \u2022 WIN MATCHES, KILL RAKSHAS & BOTS"; if (gs.sound != null) gs.sound.uiBack(); }
+                    if (r < 0) { heroMsg = "NOT ENOUGH GEMS \u2022 WIN MATCHES, KILL RAKSHAS & BOTS"; if (gs.sound != null) gs.sound.uiBack(); }
                     else { heroMsg = (r == 2 ? "UNLOCKED " : "SELECTED ") + Heroes.NAME[sel] + "!"; confirm(); }
                     heroMsgT = gs.clock + 2.5f;
                     return;
@@ -2548,15 +2953,16 @@ public class HudView extends View {
                 if (b == rRoyaleBack) { if (!spinning) { royaleOpen = false; back(); } return; }
                 if (b == rRoyaleSpin && !spinning) {
                     int slot = gs.goldRoyaleSpin();
-                    if (slot < 0) { gs.royaleResult = "NOT ENOUGH GOLD \u2022 WIN MATCHES & KILL RAKSHAS"; royaleTarget = -1; if (gs.sound != null) gs.sound.uiBack(); }
+                    if (slot < 0) { gs.royaleResult = "NOT ENOUGH GEMS \u2022 WIN MATCHES & KILL RAKSHAS"; royaleTarget = -1; if (gs.sound != null) gs.sound.uiBack(); }
                     else { royaleTarget = slot; royaleStartNs = System.nanoTime(); royaleShownResult = 0f; confirm(); }
                     return;
                 }
                 for (int i = 0; i < rSkinBtn.length; i++) if (b == rSkinBtn[i] && !spinning) { gs.equipChute(i); click(); return; }
                 return;
             }
+            if (storeOpen) { onStoreButton(b); return; }
             if (b == rHeroCard) { heroOpen = true; gs.heroPreview = gs.playerHuman; if (gs.sound != null) gs.sound.uiOpen(); return; }
-            if (b == rGoldCard) { royaleOpen = true; royaleTarget = -1; if (gs.sound != null) gs.sound.uiOpen(); return; }
+            if (b == rGoldCard) { openStore(Store.CAT_FEATURED); return; }
             if (b == rStart) { confirm(); resetPointers(); gs.requestStart(); return; }
             if (b == rModeCard) { modePicker = true; if (gs.sound != null) gs.sound.uiOpen(); return; }
             if (b == rSettings || b == rSetTile) { openSettings(0, GameState.SCREEN_LOBBY); return; }

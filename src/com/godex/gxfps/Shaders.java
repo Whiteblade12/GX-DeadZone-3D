@@ -90,6 +90,8 @@ public final class Shaders {
             "    }\n" +
             "  } else {\n" +
             "    base = tex.rgb * vColor * uTint.rgb;\n" +
+            // v11 weapon skin: re-colour by vertex luminance so dark gunmetal takes the finish colour, detail kept
+            "    if (uMode == 8) { float lum = dot(vColor, vec3(0.299, 0.587, 0.114)); base = uTint.rgb * (0.30 + 1.10 * lum); }\n" +
             "    if (uNrmOn > 0.5 && camD < 70.0) {\n" +
             "      vec3 tn = texture(uNrm, vUV).xyz * 2.0 - 1.0;\n" +
             "      tn.xy *= 1.0 - camD / 70.0;\n" +
@@ -123,7 +125,7 @@ public final class Shaders {
             "    col += sunC * pow(max(dot(reflect(-V, N), uSunDir), 0.0), 220.0) * 2.2 * sh;\n" +
             "  }\n" +
             // v10 clear-coat paint / glass: fresnel sky-ground environment reflection + sharp sun glint
-            "  if (uMode == 6) {\n" +
+            "  if (uMode == 6 || uMode == 8) {\n" +
             "    vec3 R = reflect(-V, N);\n" +
             "    float fr = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 5.0);\n" +
             "    vec3 envSky = mix(vec3(0.78, 0.86, 1.0), skyC, clamp(R.y * 1.6, 0.0, 1.0));\n" +

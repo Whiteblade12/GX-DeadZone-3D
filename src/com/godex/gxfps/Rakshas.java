@@ -330,7 +330,7 @@ public final class Rakshas {
         if (byPlayer) {
             killedByPlayer++;
             gs.addCoins(500, "RAKSHAS SLAIN");
-            gs.showBanner("\u2694 " + NAMES[m.id % 2] + " SLAIN!  +500 COINS");
+            gs.showBanner("\u2694 " + NAMES[m.id % 2] + " SLAIN!  +500 GEMS");
             gs.score += 1500;
         }
         if (gs.br != null) gs.br.addFeed(NAMES[m.id % 2] + " has fallen", byPlayer);
