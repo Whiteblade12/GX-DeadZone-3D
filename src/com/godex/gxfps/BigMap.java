@@ -213,6 +213,7 @@ public final class BigMap {
         m.playerX = d.pois.get(0).x; m.playerZ = d.pois.get(0).z; m.playerY = t.height(m.playerX, m.playerZ);
         m.playerYaw = 0f;
 
+        try { addZiplines(m, d, t); } catch (Throwable ex) { CrashGuard.recovered("ziplines", ex); }
         partitionChunks(m, t);
         m.grid = new SpatialGrid(m, 8f);
         // v7 content that needs the broadphase for placement
@@ -575,7 +576,150 @@ public final class BigMap {
     public static final int DECO_CRYPT = 0, DECO_GRAVESTONE = 1, DECO_GRAVE = 2, DECO_PUMPKIN = 3, DECO_SKULLPOST = 4, DECO_LANTERN = 5,
             DECO_COFFIN = 6, DECO_ARCH = 7, DECO_GHOST = 8, DECO_FENCE = 9, DECO_FIRE = 10, DECO_STATUE = 11,
             // v8: procedural Indian monuments 12..24, food stall 25, coconut palm 26 (see LandmarkMeshes)
-            DECO_STALL = LandmarkMeshes.FOOD_STALL, DECO_PALM = LandmarkMeshes.PALM, DECO_COUNT = 27;
+            DECO_STALL = LandmarkMeshes.FOOD_STALL, DECO_PALM = LandmarkMeshes.PALM,
+            DECO_ZIPTOWER = 27, DECO_COUNT = 28;      // v10: Blender zipline tower (models/zip_tower.gxm)
+
+    // ================================================================ v10 ZIPLINES (major city to major city)
+    static final String[][] ZIP_PAIRS = {{"Delhi", "Agra"}, {"Agra", "Jaipur"}, {"Jaipur", "Kota"}, {"Delhi", "Amritsar"},
+            {"Mumbai", "Goa"}, {"Mumbai", "Ahmedabad"}, {"Lucknow", "Varanasi"}, {"Hyderabad", "Bengaluru"},
+            {"Bengaluru", "Chennai"}, {"Kolkata", "Patna"},
+            // alternates, used only while fewer than 10 lines could be routed
+            {"Delhi", "Lucknow"}, {"Ahmedabad", "Indore"}, {"Nagpur", "Hyderabad"}, {"Kolkata", "Puri"}, {"Chennai", "Madurai"}};
+    /** Cable anchor: top of the pulley (tower model: pulley at 18.85 m, 3.35 m in front of the tower axis). */
+    public static final float ZIP_TOP = 19.15f, ZIP_ARM = 3.35f, ZIP_HANG = 2.1f;   // tower platform at 17 m
+
+    /** Point on a zipline cable (parabolic sag) at t in [0,1] -> out {x, y, z}. */
+    public static void zipPoint(float[] z, float t, float[] out) {
+        out[0] = z[0] + (z[3] - z[0]) * t;
+        out[1] = z[1] + (z[4] - z[1]) * t - 4f * z[6] * t * (1f - t);
+        out[2] = z[2] + (z[5] - z[2]) * t;
+    }
+
+    /** Candidate tower spots anywhere in city a (8 m grid), ranked by how far they sit toward bearing (dx,dz). */
+    private static java.util.List<float[]> zipTowerSpots(Level.MapDef m, Data d, Terrain t, Poi a, float dx, float dz) {
+        java.util.List<Level.WallBox> near = new java.util.ArrayList<Level.WallBox>();
+        float R = a.r * 1.05f + 8f;
+        for (Level.WallBox w : m.walls)
+            if (w.x1 > a.x - R && w.x0 < a.x + R && w.z1 > a.z - R && w.z0 < a.z + R) near.add(w);
+        java.util.List<float[]> cand = new java.util.ArrayList<float[]>();
+        float rr = a.r * 1.05f;
+        for (float gx = -rr; gx <= rr; gx += 8f) for (float gz = -rr; gz <= rr; gz += 8f) {
+            if (gx * gx + gz * gz > rr * rr || gx * gx + gz * gz < 100f) continue;
+            float x = a.x + gx, z = a.z + gz;
+            if (x < 20f || z < 20f || x > t.size - 20f || z > t.size - 20f) continue;
+            if (!flatLand(t, x, z, 2.4f, 2.6f)) continue;
+            boolean hit = false;
+            for (Level.WallBox w : near) if (x + 5f > w.x0 && x - 5f < w.x1 && z + 5f > w.z0 && z - 5f < w.z1) { hit = true; break; }
+            if (hit || inMonument(d, x, z, 6f) || onRoad(d, x, z, 6.3f)) continue;
+            cand.add(new float[]{x, z, gx * dx + gz * dz});
+        }
+        java.util.Collections.sort(cand, new java.util.Comparator<float[]>() {
+            public int compare(float[] p, float[] q) { return Float.compare(q[2], p[2]); }
+        });
+        java.util.List<float[]> out = new java.util.ArrayList<float[]>();
+        for (float[] c : cand) {
+            boolean dup = false;
+            for (float[] o : out) if (Math.abs(o[0] - c[0]) + Math.abs(o[1] - c[1]) < 14f) { dup = true; break; }
+            if (!dup) out.add(c);
+            if (out.size() >= 9) break;
+        }
+        return out;
+    }
+
+    /** True when the hanging rider (feet ZIP_HANG + 2 m clearance below the cable) never meets terrain/buildings/monuments. */
+    private static boolean zipClear(Level.MapDef m, Data d, Terrain t, float[] z, java.util.List<Level.WallBox> walls,
+                                    java.util.List<float[]> roofs) {
+        float[] q = new float[3];
+        int n = Math.max(48, (int) (z[7] / 2.5f));
+        for (int i = 2; i < n - 1; i++) {                      // cheap terrain pass first
+            zipPoint(z, i / (float) n, q);
+            if (q[1] - ZIP_HANG - 1.6f < Math.max(0f, t.height(q[0], q[2])) + 0.6f) return false;
+        }
+        float lx0 = Math.min(z[0], z[3]) - 2f, lx1 = Math.max(z[0], z[3]) + 2f, lz0 = Math.min(z[2], z[5]) - 2f, lz1 = Math.max(z[2], z[5]) + 2f;
+        java.util.List<Level.WallBox> wl = new java.util.ArrayList<Level.WallBox>();
+        for (Level.WallBox w : walls) if (w.x1 > lx0 && w.x0 < lx1 && w.z1 > lz0 && w.z0 < lz1) wl.add(w);
+        for (int i = 2; i < n - 1; i++) {
+            zipPoint(z, i / (float) n, q);
+            float feet = q[1] - ZIP_HANG - 1.6f;
+            for (Level.WallBox w : wl)
+                if (q[0] > w.x0 - 0.9f && q[0] < w.x1 + 0.9f && q[2] > w.z0 - 0.9f && q[2] < w.z1 + 0.9f && w.y1 > feet) return false;
+            for (float[] r : roofs)
+                if (q[0] > r[0] - 0.9f && q[0] < r[2] + 0.9f && q[2] > r[1] - 0.9f && q[2] < r[3] + 0.9f && r[4] + r[5] > feet) return false;
+            if (inMonument(d, q[0], q[2], 3f)) return false;
+        }
+        return true;
+    }
+
+    private static void addZiplines(Level.MapDef m, Data d, Terrain t) {
+        int made = 0;
+        java.util.List<float[]> used = new java.util.ArrayList<float[]>();   // tower spots already taken
+        float[] q = new float[3];
+        for (String[] pr : ZIP_PAIRS) {
+            if (made >= 10) break;
+            Poi a = null, b = null;
+            for (Poi p : d.pois) { if (p.name.equals(pr[0])) a = p; if (p.name.equals(pr[1])) b = p; }
+            if (a == null || b == null) continue;
+            float dx = b.x - a.x, dz = b.z - a.z, dl = (float) Math.sqrt(dx * dx + dz * dz);
+            if (dl < 60f) continue;
+            dx /= dl; dz /= dl;
+            java.util.List<float[]> sa = zipTowerSpots(m, d, t, a, dx, dz), sb = zipTowerSpots(m, d, t, b, -dx, -dz);
+            for (java.util.List<float[]> L : java.util.Arrays.asList(sa, sb))
+                for (int i = L.size() - 1; i >= 0; i--)
+                    for (float[] u : used) if (Math.hypot(u[0] - L.get(i)[0], u[1] - L.get(i)[1]) < 16f) { L.remove(i); break; }
+            // obstacles in the corridor bounding box (walls / roofs), gathered once per city pair
+            float bx0 = Math.min(a.x, b.x) - a.r - b.r, bx1 = Math.max(a.x, b.x) + a.r + b.r;
+            float bz0 = Math.min(a.z, b.z) - a.r - b.r, bz1 = Math.max(a.z, b.z) + a.r + b.r;
+            java.util.List<Level.WallBox> walls = new java.util.ArrayList<Level.WallBox>();
+            for (Level.WallBox w : m.walls) if (w.x1 > bx0 && w.x0 < bx1 && w.z1 > bz0 && w.z0 < bz1) walls.add(w);
+            java.util.List<float[]> roofs = new java.util.ArrayList<float[]>();
+            for (float[] r : m.roofs) if (r[2] > bx0 && r[0] < bx1 && r[3] > bz0 && r[1] < bz1) roofs.add(r);
+            float[] best = null; float[] bestA = null, bestB = null;
+            int tries = 0;
+            long t0 = System.currentTimeMillis();
+            outer:
+            for (float sc : new float[]{1f, 1.3f, 1.6f})
+            for (float[] ta : sa) for (float[] tb : sb) {
+                if (++tries > 240 || System.currentTimeMillis() - t0 > 700) break outer;
+                float ex = tb[0] - ta[0], ez = tb[1] - ta[1], el = (float) Math.sqrt(ex * ex + ez * ez);
+                if (el < 80f) continue;
+                ex /= el; ez /= el;
+                float ya = t.height(ta[0], ta[1]), yb = t.height(tb[0], tb[1]);
+                float[] z = {ta[0] + ex * ZIP_ARM * sc, ya + ZIP_TOP * sc, ta[1] + ez * ZIP_ARM * sc,
+                        tb[0] - ex * ZIP_ARM * sc, yb + ZIP_TOP * sc, tb[1] - ez * ZIP_ARM * sc, 0f, 0f,
+                        ta[0], ya, ta[1], tb[0], yb, tb[1], sc};
+                z[7] = (float) Math.sqrt((z[3] - z[0]) * (z[3] - z[0]) + (z[4] - z[1]) * (z[4] - z[1]) + (z[5] - z[2]) * (z[5] - z[2]));
+                for (float sagK : new float[]{0.012f, 0.005f, 0f}) {
+                    z[6] = z[7] * sagK;
+                    if (zipClear(m, d, t, z, walls, roofs)) { best = z; bestA = ta; bestB = tb; break outer; }
+                }
+            }
+            if (best == null) { android.util.Log.w("GXV10", "zipline " + pr[0] + "-" + pr[1] + ": no clear route (" + sa.size() + "x" + sb.size() + ")"); continue; }
+            float[] z = best, ta = bestA, tb = bestB;
+            float ex = (tb[0] - ta[0]), ez = (tb[1] - ta[1]), el = (float) Math.sqrt(ex * ex + ez * ez);
+            ex /= el; ez /= el;
+            // clear trees out of the cable corridor and from the tower pads
+            for (int i = m.props.size() - 1; i >= 0; i--) {
+                Level.EnvProp p = m.props.get(i);
+                if (p.type != 0 && p.type != 1) continue;
+                float vx = z[3] - z[0], vz = z[5] - z[2], l2 = vx * vx + vz * vz;
+                float tt = Math.max(0f, Math.min(1f, ((p.x - z[0]) * vx + (p.z - z[2]) * vz) / l2));
+                float cx = z[0] + vx * tt - p.x, cz = z[2] + vz * tt - p.z;
+                boolean corridor = p.type == 0 && cx * cx + cz * cz < 6.5f * 6.5f;
+                boolean pad = Math.hypot(p.x - ta[0], p.z - ta[1]) < 6f || Math.hypot(p.x - tb[0], p.z - tb[1]) < 6f;
+                if (corridor || pad) m.props.remove(i);
+            }
+            m.deco.add(new float[]{DECO_ZIPTOWER, ta[0], z[9] - 0.05f, ta[1], (float) Math.atan2(-ex, -ez), z[14]});
+            m.deco.add(new float[]{DECO_ZIPTOWER, tb[0], z[12] - 0.05f, tb[1], (float) Math.atan2(ex, ez), z[14]});
+            collider(m, t, ta[0], ta[1], 1.9f * z[14]);
+            collider(m, t, tb[0], tb[1], 1.9f * z[14]);
+            used.add(ta); used.add(tb);
+            m.ziplines.add(z);
+            m.zipNames.add(a.name.toUpperCase(java.util.Locale.US) + "|" + b.name.toUpperCase(java.util.Locale.US));
+            android.util.Log.i("GXV10", "zip " + pr[0] + "-" + pr[1] + " A " + (int) ta[0] + "," + (int) ta[1] + " B " + (int) tb[0] + "," + (int) tb[1] + " len " + (int) z[7] + " sag " + z[6] + " scale " + z[14]);
+            made++;
+        }
+        android.util.Log.i("GXV10", "ziplines=" + made);
+    }
 
     private static boolean wallsNear(Level.MapDef m, float x, float z, float r) {
         if (m.grid != null) {

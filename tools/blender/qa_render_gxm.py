@@ -7,6 +7,8 @@ from mathutils import Vector
 a = sys.argv[sys.argv.index("--") + 1:]
 assets, cid, outp = a[0], a[1], a[2]
 poses = [tuple(map(int, p.split(":"))) for p in a[3:]] or [(-1, 0), (0, 5), (1, 8), (16, 6)]
+FACE = bool(os.environ.get("QA_FACE"))   # v10: head close-up (face / brows / hair QA)
+if FACE: poses = [(-1, 0)]
 
 def load_gxm(p):
     b = open(p, "rb").read(); mg, nv, ni = struct.unpack_from("<III", b, 0)
@@ -76,6 +78,11 @@ cx = (n - 1) * 1.15 / 2
 co.location = (cx + 2.0, -6.0, 0.92); co.rotation_euler = (math.radians(90), 0, math.radians(20))
 sc.render.resolution_y = int(sc.render.resolution_x / max(1.0, cam.ortho_scale / 2.0) * 1.0) if n > 1 else 760
 sc.render.resolution_y = int(340 * n * 2.05 / cam.ortho_scale)
+if FACE:
+    top = max(v.co.z for o in sc.objects if o.type == "MESH" for v in o.data.vertices)
+    cam.type = "PERSP"; cam.lens = 85
+    sc.render.resolution_x = 640; sc.render.resolution_y = 720
+    co.location = (0.45, -1.15, top - 0.13); co.rotation_euler = (math.radians(90), 0, math.radians(21))
 l = bpy.data.lights.new("sun", "SUN"); l.energy = 3.5; lo = bpy.data.objects.new("sun", l); sc.collection.objects.link(lo)
 lo.rotation_euler = (math.radians(50), math.radians(10), math.radians(30))
 sc.render.filepath = outp; bpy.ops.render.render(write_still=True)

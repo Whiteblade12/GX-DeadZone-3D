@@ -122,9 +122,12 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     // Assets
     private GxAssets.SkinnedMesh soldier;
     // v9: realistic Blender/MPFB Indian soldier humans (LOD0 ~13k tris, LOD1 ~3.8k tris), all on the soldier rig
-    static final String[] HUMAN_IDS = {"para_sf", "sikh_jawan", "black_cat", "desert_cmdo", "female_cmdo", "crpf_jawan"};
-    private final GxAssets.SkinnedMesh[] hum = new GxAssets.SkinnedMesh[6], humLod = new GxAssets.SkinnedMesh[6];
-    private final int[] humTex = new int[6];
+    static final String[] HUMAN_IDS = Heroes.ID;   // v10: 20 Blender/MPFB heroes, loaded on demand
+    private final GxAssets.SkinnedMesh[] hum = new GxAssets.SkinnedMesh[Heroes.COUNT], humLod = new GxAssets.SkinnedMesh[Heroes.COUNT];
+    private final int[] humTex = new int[Heroes.COUNT];
+    private final boolean[] humLoaded = new boolean[Heroes.COUNT];
+    private boolean humSmallRam = false;
+    private android.content.Context humCtx;
     private int drawHuman = -1, humanCounter = 0;
     private boolean drawLod = false;
     private GxAssets.AnimSet anims;
@@ -132,6 +135,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private GxAssets.GpuMesh jeep, pickup, wheel, palm, oak, crate;
     // v7 Bharat Battle Royale meshes
     private final GxAssets.GpuMesh[] vehMesh = new GxAssets.GpuMesh[VehicleTypes.COUNT];
+    private final GxAssets.GpuMesh[] vehGlass = new GxAssets.GpuMesh[VehicleTypes.COUNT];   // v10 Blender glazing (translucent)
+    private int poseSeat = -1;            // v10: -1 none, else VehicleTypes.SEAT_POSE of the ridden vehicle
+    private float poseSeatPedal = 0f;
+    private GxAssets.GpuMesh gorBody, gorArmL, gorArmR, gorLegL, gorLegR, gorEyes;   // v10 Blender gorilla Rakshas
     private GxAssets.GpuMesh cwheel, rakBody, rakClub, stashChest, kioskMesh, grenadeMesh, coinMesh;
     private final GxAssets.GpuMesh[] decoMesh = new GxAssets.GpuMesh[BigMap.DECO_COUNT];
     private static final String[] DECO_FILES = {"hh_crypt", "hh_gravestone", "hh_grave_a", "hh_pumpkin_orange_jackolantern", "hh_post_skull",
@@ -284,14 +291,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         // ---- 3D models ----
         android.content.res.AssetManager am = ctx.getAssets();
         soldier = GxAssets.loadSkinned(am, "models/soldier.gxm");
-        boolean smallRam = LOW_TIER || ramGb() < 4.6f;
-        for (int h = 0; h < HUMAN_IDS.length; h++) {
-            try {
-                hum[h] = GxAssets.loadSkinned(am, "models/hum_" + HUMAN_IDS[h] + ".gxm");
-                humLod[h] = GxAssets.loadSkinned(am, "models/hum_" + HUMAN_IDS[h] + "_lod1.gxm");
-                humTex[h] = GxAssets.loadTextureScaled(ctx, "textures/hum_" + HUMAN_IDS[h] + (smallRam ? "_lo.jpg" : ".jpg"), 1, texWhite);
-            } catch (Throwable t) { hum[h] = null; humLod[h] = null; }
-        }
+        humSmallRam = LOW_TIER || ramGb() < 4.6f;
+        humCtx = ctx;
+        java.util.Arrays.fill(humLoaded, false);
+        syncHeroes(99);
         anims = GxAssets.loadAnims(am, "models/soldier_anims.gxa");
         for (int w = 0; w < 5; w++) {
             guns[w] = GxAssets.loadStatic(am, "models/gun_" + w + ".gxm");
@@ -312,10 +315,17 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         for (int t = 0; t < VehicleTypes.COUNT; t++) {
             vehMesh[t] = t == 0 ? jeep : (t == 1 ? pickup : GxAssets.loadStatic(am, "models/" + VehicleTypes.MESH[t] + ".gxm"));
             if (vehMesh[t] == null) vehMesh[t] = jeep;
+            vehGlass[t] = GxAssets.loadStatic(am, "models/" + VehicleTypes.MESH[t] + "_glass.gxm");
         }
         cwheel = GxAssets.loadStatic(am, "models/veh_cwheel.gxm");
         if (cwheel == null) cwheel = wheel;
         rakBody = GxAssets.loadStatic(am, "models/rakshas_body.gxm");
+        gorBody = GxAssets.loadStatic(am, "models/rak_g_body.gxm");
+        gorArmL = GxAssets.loadStatic(am, "models/rak_g_armL.gxm");
+        gorArmR = GxAssets.loadStatic(am, "models/rak_g_armR.gxm");
+        gorLegL = GxAssets.loadStatic(am, "models/rak_g_legL.gxm");
+        gorLegR = GxAssets.loadStatic(am, "models/rak_g_legR.gxm");
+        gorEyes = GxAssets.loadStatic(am, "models/rak_g_eyes.gxm");
         rakClub = GxAssets.loadStatic(am, "models/rakshas_club.gxm");
         stashChest = GxAssets.loadStatic(am, "models/stash_chest.gxm");
         kioskMesh = GxAssets.loadStatic(am, "models/shop_kiosk.gxm");
@@ -323,6 +333,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         // v8 BHARAT: procedural Indian monuments + food stall
         for (int i = LandmarkMeshes.FIRST; i <= LandmarkMeshes.LAST && i < decoMesh.length; i++)
             if (i != LandmarkMeshes.PALM) decoMesh[i] = GxAssets.fromMeshBuilder(LandmarkMeshes.build(i));
+        decoMesh[BigMap.DECO_ZIPTOWER] = GxAssets.loadStatic(am, "models/zip_tower.gxm");   // v10 Blender zipline tower
+        zipCable = null; zipCableMap = null;
         {
             MeshBuilder gb = new MeshBuilder();
             gb.addEllipsoid(0f, 0f, 0f, 0.075f, 0.095f, 0.075f, 8, 10, 0.24f, 0.30f, 0.16f);
@@ -434,13 +446,92 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         updateProjection(68f);
     }
 
+    private float tanHalfV = 0.7f, tanHalfH = 1.2f;
+    /** v10 perf: view-space sphere test for per-object loops (vehicles, bots, deco). Always true in the shadow pass. */
+    private boolean inView(float x, float y, float z, float r) {
+        if (shadowPass) return true;
+        float px = x - camPos[0], py = y - camPos[1], pz = z - camPos[2];
+        float vz = -(viewMat[2] * px + viewMat[6] * py + viewMat[10] * pz);   // depth along the view direction
+        if (vz < -r) return false;
+        float vx = viewMat[0] * px + viewMat[4] * py + viewMat[8] * pz;
+        float vy = viewMat[1] * px + viewMat[5] * py + viewMat[9] * pz;
+        float slackH = r * 1.6f, slackV = r * 1.3f;            // generous (r / cos(half-fov))
+        return Math.abs(vx) <= vz * tanHalfH + slackH && Math.abs(vy) <= vz * tanHalfV + slackV;
+    }
+
     private void updateProjection(float fovDeg) {
         currentFov = fovDeg;
+        tanHalfV = (float) Math.tan(Math.toRadians(fovDeg * 0.5f));
+        tanHalfH = tanHalfV * vpW / (float) Math.max(1, vpH);
         boolean big = bigMap();
         Matrix.perspectiveM(projMat, 0, fovDeg, vpW / (float) vpH, big ? 0.1f : 0.08f, big ? 2400f : 320f);
     }
 
     // ================================================================ FRAME
+    /** v10: keep only the player's hero, the lobby preview and this match's 7 bot heroes on the GPU. */
+    private void syncHeroes(int maxLoads) {
+        if (humCtx == null) return;
+        boolean[] want = new boolean[Heroes.COUNT];
+        want[Math.max(0, Math.min(Heroes.COUNT - 1, gs.playerHuman))] = true;
+        if (gs.heroPreview >= 0 && gs.heroPreview < Heroes.COUNT) want[gs.heroPreview] = true;
+        for (int b : gs.botPool) if (b >= 0 && b < Heroes.COUNT) want[b] = true;
+        int loaded = 0;
+        for (int h = 0; h < Heroes.COUNT; h++) if (humLoaded[h]) loaded++;
+        for (int h = 0; h < Heroes.COUNT && loaded > 10; h++) {
+            if (humLoaded[h] && !want[h]) { freeHero(h); loaded--; }
+        }
+        for (int h = 0; h < Heroes.COUNT && maxLoads > 0; h++) {
+            if (!want[h] || humLoaded[h]) continue;
+            humLoaded[h] = true; maxLoads--;
+            try {
+                android.content.res.AssetManager am = humCtx.getAssets();
+                hum[h] = GxAssets.loadSkinned(am, "models/hum_" + HUMAN_IDS[h] + ".gxm");
+                humLod[h] = GxAssets.loadSkinned(am, "models/hum_" + HUMAN_IDS[h] + "_lod1.gxm");
+                humTex[h] = GxAssets.loadTextureScaled(humCtx, "textures/hum_" + HUMAN_IDS[h] + (humSmallRam ? "_lo.jpg" : ".jpg"), 1, texWhite);
+            } catch (Throwable t) { hum[h] = null; humLod[h] = null; }
+        }
+    }
+
+    // ---- v10 zipline cables: one static mesh (cross-shaped steel strip, parabolic sag), built once per map
+    private GxAssets.GpuMesh zipCable;
+    private Level.MapDef zipCableMap;
+    private void drawZipCables() {
+        Level.MapDef m = gs.map;
+        if (m == null || m.ziplines.isEmpty()) return;
+        if (zipCableMap != m) {
+            zipCableMap = m;
+            MeshBuilder mb = new MeshBuilder();
+            float[] a = new float[3], b = new float[3];
+            for (float[] z : m.ziplines) {
+                int n = Math.max(24, (int) (z[7] / 4f));
+                float dx = (z[3] - z[0]) / z[7], dz = (z[5] - z[2]) / z[7];
+                float sx = -dz, sz = dx, wv = 0.045f, wh = 0.045f;
+                for (int i = 0; i < n; i++) {
+                    BigMap.zipPoint(z, i / (float) n, a); BigMap.zipPoint(z, (i + 1) / (float) n, b);
+                    // vertical strip (visible from the side) + horizontal strip (visible from above/below)
+                    mb.quad(a[0], a[1] - wv, a[2], 0, 0, b[0], b[1] - wv, b[2], 1, 0, b[0], b[1] + wv, b[2], 1, 1, a[0], a[1] + wv, a[2], 0, 1,
+                            sx, 0f, sz, 0.16f, 0.17f, 0.19f);
+                    mb.quad(a[0], a[1] + wv, a[2], 0, 1, b[0], b[1] + wv, b[2], 1, 1, b[0], b[1] - wv, b[2], 1, 0, a[0], a[1] - wv, a[2], 0, 0,
+                            -sx, 0f, -sz, 0.16f, 0.17f, 0.19f);
+                    mb.quad(a[0] - sx * wh, a[1], a[2] - sz * wh, 0, 0, a[0] + sx * wh, a[1], a[2] + sz * wh, 1, 0,
+                            b[0] + sx * wh, b[1], b[2] + sz * wh, 1, 1, b[0] - sx * wh, b[1], b[2] - sz * wh, 0, 1,
+                            0f, 1f, 0f, 0.22f, 0.23f, 0.25f);
+                }
+            }
+            try { zipCable = GxAssets.fromMeshBuilder(mb.build()); } catch (Throwable t) { zipCable = null; }
+        }
+        if (zipCable == null) return;
+        drawStatic(zipCable, texWhite, IDENTITY, 1f, 1f, 1f, 1f, 0f, 0.7f, 0.25f, 0);   // culling is globally off
+    }
+
+    private void freeHero(int h) {
+        humLoaded[h] = false;
+        GxAssets.SkinnedMesh[] ms = {hum[h], humLod[h]};
+        for (GxAssets.SkinnedMesh m : ms) if (m != null) GLES30.glDeleteBuffers(2, new int[]{m.vbo, m.ibo}, 0);
+        if (humTex[h] != 0 && humTex[h] != texWhite) GLES30.glDeleteTextures(1, new int[]{humTex[h]}, 0);
+        hum[h] = null; humLod[h] = null; humTex[h] = 0;
+    }
+
     @Override
     public void onDrawFrame(GL10 unused) {
         // v8.1: a rare glitch in one frame must never kill the whole match
@@ -467,6 +558,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
         gs.update(dt);
         for (int k = 1; k < GameState.qaSpeed; k++) gs.update(dt);
+        syncHeroes(gs.screen == GameState.SCREEN_PLAYING ? 1 : 2);
         if (!LOW_TIER && gs.graphicsQuality != appliedQuality) {
             final int q = gs.graphicsQuality;
             appliedQuality = q;
@@ -799,7 +891,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
         if (inLobby) {
             drawVehicle(0, gs.map.playerX + 2.1f, 0f, gs.map.playerZ + 3.4f, -0.58f, 0f, 0.25f);
-            drawHuman = gs.playerHuman;
+            drawHuman = gs.heroPreview >= 0 ? gs.heroPreview : gs.playerHuman;
             drawSoldier(0, gs.map.playerX - 0.15f, 0f, gs.map.playerZ - 0.2f, (float) Math.PI + 0.22f,
                     0.02f, 0f, false, 0f, true, gs.clock * 1.4f, GameState.W_SCAR, 0f, false, false, 0f, 0.0f);
             drawHuman = -1;
@@ -809,6 +901,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         for (int i = 0; i < gs.vehicles.size(); i++) {
             GameState.Vehicle v = gs.vehicles.get(i);
             if (bigMap() && dist2(v.x, v.z, camPos[0], camPos[2]) > 360f * 360f) continue;
+            if (!inView(v.x, v.y + 1.2f, v.z, VehicleTypes.HALF_L[VehicleTypes.clampType(v.type)] + 1.5f)) continue;
             if (shadowPass && dist2(v.x, v.z, focusX, focusZ) > 42f * 42f) continue;
             vehPitch = v.pitch; vehRoll = v.roll + v.lean;
             vehShade = v.wrecked ? 0.18f : (v.hp < v.maxHp * 0.25f ? 0.62f : 1f);
@@ -816,6 +909,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             float vy = v.y;
             drawVehicle(v.type, v.x, vy, v.z, v.yaw, v.wheelSpin, v.steer);
             vehPitch = vehRoll = 0f; vehShade = 1f; vehTint = 0f;
+            if (v == gs.drivingVehicle && !v.wrecked) drawRider(v);       // v10: driver is visible in the seat
         }
 
         // v7: Rakshas bosses, hidden stashes, shop terminals, landmark deco, grenades
@@ -833,7 +927,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (drawPlayerBody && gs.airPhase != GameState.AIR_PLANE) {
             float ads = Math.max(gs.scopeBlend, (gs.fireHeld || gs.muzzleTimer > 0f) ? 0.85f : 0f);
             poseProne = gs.proneBlend;
-            poseAir = gs.airPhase;
+            poseAir = gs.zipLine >= 0 ? GameState.AIR_CHUTE : gs.airPhase;     // v10: hanging from the zipline handle
             boolean swim = gs.swimming;
             float bodyYaw = (gs.tppBlend > 0.5f) ? gs.bodyYaw : gs.yaw;
             drawHuman = gs.playerHuman;
@@ -842,8 +936,34 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
                     gs.currentWeapon, gs.weaponRecoil, gs.muzzleTimer > 0f, false, 0f, ads);
             drawHuman = -1;
             if (gs.airPhase == GameState.AIR_CHUTE && gs.br != null) drawChuteAt(gs.posX, gs.posY, gs.posZ, gs.bodyYaw, gs.br.chuteBlend, gs.chuteSkin);
+            if (gs.zipLine >= 0 && cube != null) {          // trolley + handle bar on the cable
+                float ty = gs.posY + BigMap.ZIP_HANG;
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, gs.posX, ty - 0.05f, gs.posZ);
+                Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(gs.bodyYaw), 0f, 1f, 0f);
+                Matrix.scaleM(modelMat, 0, 0.16f, 0.22f, 0.42f);
+                drawStatic(cube, texWhite, modelMat, 0.95f, 0.45f, 0.08f, 1f, 0f, 0.6f, 0.2f, 0);
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, gs.posX, ty - 0.42f, gs.posZ);
+                Matrix.rotateM(modelMat, 0, (float) Math.toDegrees(gs.bodyYaw), 0f, 1f, 0f);
+                Matrix.scaleM(modelMat, 0, 0.62f, 0.05f, 0.05f);
+                drawStatic(cube, texWhite, modelMat, 0.12f, 0.12f, 0.13f, 1f, 0f, 0.8f, 0.2f, 0);
+                Matrix.setIdentityM(modelMat, 0);
+                Matrix.translateM(modelMat, 0, gs.posX, ty - 0.22f, gs.posZ);
+                Matrix.scaleM(modelMat, 0, 0.03f, 0.4f, 0.03f);
+                drawStatic(cube, texWhite, modelMat, 0.2f, 0.2f, 0.22f, 1f, 0f, 0.8f, 0.2f, 0);
+            }
             poseProne = 0f;
             poseAir = 0;
+        }
+
+        // v10 MAYA decoy: a copy of the player's hero standing guard
+        if (gs.decoyT > 0f && gs.screen == GameState.SCREEN_PLAYING) {
+            drawHuman = gs.playerHuman;
+            float dy = (float) Math.atan2(gs.posX - gs.decoyX, gs.posZ - gs.decoyZ) + (float) Math.PI;
+            drawSoldier(0, gs.decoyX, gs.decoyY, gs.decoyZ, dy, 0f, 0f, false, 0f, true, gs.clock * 1.4f,
+                    gs.currentWeapon, 0f, ((int) (gs.clock * 6f)) % 3 == 0, false, 0f, 0.8f);
+            drawHuman = -1;
         }
 
         // AI squads
@@ -856,10 +976,11 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             if (d2 > rr * rr) continue;
             poseAir = e.airPhase;
             if (shadowPass && dist2(e.x, e.z, focusX, focusZ) > 40f * 40f) continue;
+            if (e.airPhase == GameState.AIR_NONE && !inView(e.x, e.visualY + 0.9f, e.z, 1.6f)) continue;
             int skin = 1 + (e.type % 3);
             float ads = Math.max(0f, Math.min(1f, 1f - e.speedBlend * 2.2f)) * 0.9f;
             if (e.muzzleFlash > 0f) ads = Math.max(ads, 0.75f);
-            if (e.human < 0) e.human = (humanCounter++ * 5 + e.type) % HUMAN_IDS.length;
+            if (e.human < 0) { int[] bp = gs.botPool; e.human = bp[(humanCounter++ * 5 + e.type) % bp.length]; }
             drawHuman = e.human;
             drawSoldier(skin, e.x, e.visualY, e.z, e.yaw, e.aimPitch, e.speedBlend, e.speedBlend > 0.8f,
                     e.crouchBlend, true, e.animPhase, e.weaponType, e.recoilKick, e.muzzleFlash > 0f,
@@ -912,6 +1033,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             bindLitProgram(progStatic, uS);
             island.drawTerrain(vpMat, camPos[0], camPos[2]);
             island.drawRoads(vpMat, camPos[0], camPos[2]);
+            drawZipCables();
         }
         island.drawBuildings(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
         island.drawVegetation(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
@@ -947,7 +1069,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             }
         }
         float idle = gs.clock * 1.4f;
-        drawHuman = gs.playerHuman;
+        drawHuman = gs.heroPreview >= 0 ? gs.heroPreview : gs.playerHuman;
         drawSoldier(0, 0f, 0f, 0f, (float) Math.PI + gs.lobbySpin, 0.02f, 0f, false, 0f, true, idle,
                 gs.lobbyWeapon, 0f, false, false, 0f, 0f);
         drawHuman = -1;
@@ -1119,6 +1241,143 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     private float vehShade = 1f, vehTint = 0f;
 
+    private final float[] gorRoot = new float[16], gorTmp = new float[16];
+
+    /** v10: Blender gorilla Rakshas - knuckle-walk gait, rear-up two-fist smash, chest-beat roar, glowing eyes. */
+    private void drawGorillas(float cx, float cz, float focusX, float focusZ) {
+        for (int i = 0; i < gs.rakshas.mons.size(); i++) {
+            Rakshas.Mon m = gs.rakshas.mons.get(i);
+            if (dist2(m.x, m.z, cx, cz) > 420f * 420f) continue;
+            if (shadowPass && dist2(m.x, m.z, focusX, focusZ) > 50f * 50f) continue;
+            if (!inView(m.x, m.y + 2.4f, m.z, 4.5f)) continue;
+            float fall = m.alive ? 0f : Math.min(1f, m.deathT / 1.3f);
+            float sink = m.alive ? 0f : Math.max(0f, m.deathT - 3f) * 1.2f;
+            float walk = m.alive ? Math.min(1f, (float) Math.sqrt(m.vx * m.vx + m.vz * m.vz) / 6f) : 0f;
+            float ph = m.walkPh * 2.2f;
+            float gait = (float) Math.sin(ph) * walk;
+            float sw = m.alive ? m.swing : 0f;
+            float up = Math.max(0f, sw);                     // 0..1 rear up with fists overhead
+            float slam = Math.max(0f, -sw);                  // 0..0.6 fists hammering the ground
+            boolean beat = m.alive && m.roarMax > 0f && m.roarMax - m.roarT < 2.4f && m.roarT > 0f && up < 0.05f;
+            float bob = Math.abs((float) Math.cos(ph)) * walk * 0.22f;
+            Matrix.setIdentityM(gorRoot, 0);
+            Matrix.translateM(gorRoot, 0, m.x, m.y + bob - sink, m.z);
+            Matrix.rotateM(gorRoot, 0, (float) Math.toDegrees(m.yaw), 0f, 1f, 0f);
+            if (fall > 0f) Matrix.rotateM(gorRoot, 0, -fall * fall * 84f, 1f, 0f, 0f);
+            // torso pitch about the hips: rears back while winding up, bows into the slam, rocks with the gait
+            float pitch = up * 24f - slam * 30f + (beat ? 12f : 0f) + (float) Math.sin(ph * 2f) * walk * 3f;
+            Matrix.translateM(gorRoot, 0, 0f, 1.5f, -0.25f);
+            Matrix.rotateM(gorRoot, 0, pitch, 1f, 0f, 0f);
+            Matrix.rotateM(gorRoot, 0, (float) Math.sin(ph) * walk * 4f, 0f, 0f, 1f);
+            Matrix.translateM(gorRoot, 0, 0f, -1.5f, 0.25f);
+            float h = m.hurt > 0f ? 1.9f : 1f;
+            float rage = gs.rakshas.clock % 0.5f < 0.25f && m.state == Rakshas.WINDUP ? 1.3f : 1f;
+            float r = h * rage, g = h * (m.hurt > 0f ? 0.55f : 1f), b = h * (m.hurt > 0f ? 0.5f : 1f);
+            float un = m.hurt > 0f ? 0.3f : 0f;
+            drawStatic(gorBody, texWhite, gorRoot, r, g, b, 1f, un, 0.28f, 0.5f, 7);
+            // legs (counter-rotate against the torso pitch so the feet stay planted)
+            for (int s = 0; s < 2; s++) {
+                float sx = s == 0 ? 1f : -1f;
+                float legA = -pitch + (s == 0 ? -gait : gait) * 26f;
+                Matrix.setIdentityM(gorTmp, 0);
+                Matrix.translateM(gorTmp, 0, sx * 0.60f, 1.50f, -0.25f);
+                Matrix.rotateM(gorTmp, 0, legA, 1f, 0f, 0f);
+                Matrix.multiplyMM(modelMat, 0, gorRoot, 0, gorTmp, 0);
+                drawStatic(s == 0 ? gorLegL : gorLegR, texWhite, modelMat, r, g, b, 1f, un, 0.25f, 0.5f, 7);
+            }
+            // arms: knuckle-walk swing / overhead fists / ground pound / alternating chest beats
+            for (int s = 0; s < 2; s++) {
+                float sx = s == 0 ? 1f : -1f;
+                float armA = (s == 0 ? gait : -gait) * 30f;
+                float inA = 0f;
+                if (beat) {
+                    float k = (float) Math.sin(m.roarT * 15f + s * Math.PI);
+                    armA = -112f + k * 14f;
+                    inA = sx * (-52f + k * 8f);
+                } else if (up > 0f) {
+                    armA = armA * (1f - up) - up * (170f + pitch * 0.4f);
+                    inA = -sx * up * 16f;
+                } else if (slam > 0f) {
+                    armA = armA * (1f - slam) - slam * 30f;
+                }
+                if (fall > 0f) armA = armA * (1f - fall) - fall * 60f;
+                Matrix.setIdentityM(gorTmp, 0);
+                Matrix.translateM(gorTmp, 0, sx * 1.10f, 3.20f, 0.35f);
+                if (inA != 0f) Matrix.rotateM(gorTmp, 0, inA, 0f, 1f, 0f);
+                Matrix.rotateM(gorTmp, 0, armA, 1f, 0f, 0f);
+                Matrix.multiplyMM(modelMat, 0, gorRoot, 0, gorTmp, 0);
+                drawStatic(s == 0 ? gorArmL : gorArmR, texWhite, modelMat, r, g, b, 1f, un, 0.25f, 0.5f, 7);
+            }
+            if (gorEyes != null && m.alive && !shadowPass) {
+                float glow = 0.85f + 0.15f * (float) Math.sin(gs.rakshas.clock * 9f) + (m.state == Rakshas.WINDUP ? 0.4f : 0f);
+                drawStatic(gorEyes, texWhite, gorRoot, glow * 1.6f, glow * 0.35f, glow * 0.1f, 1f, 1f, 0f, 0f, 0);
+            }
+        }
+    }
+
+    private void vehMatrix(GameState.Vehicle v, float[] out) {
+        Matrix.setIdentityM(out, 0);
+        Matrix.translateM(out, 0, v.x, v.y, v.z);
+        Matrix.rotateM(out, 0, (float) Math.toDegrees(v.yaw), 0f, 1f, 0f);
+        if (v.pitch != 0f) Matrix.rotateM(out, 0, -(float) Math.toDegrees(v.pitch), 1f, 0f, 0f);
+        float rl = v.roll + v.lean;
+        if (rl != 0f) Matrix.rotateM(out, 0, (float) Math.toDegrees(rl), 0f, 0f, 1f);
+    }
+
+    /** v10: the player's hero sits in the driver seat (car / bike / cycle pose) or stands in the tank hatch. */
+    private void drawRider(GameState.Vehicle v) {
+        int t = VehicleTypes.clampType(v.type);
+        int pose = VehicleTypes.SEAT_POSE[t];
+        float sc = soldierScale;
+        float lx = VehicleTypes.SEAT_X[t], lz = VehicleTypes.SEAT_Z[t] - (pose == 3 ? 0f : 0.10f);
+        float ly = pose == 3 ? VehicleTypes.SEAT_Y[t] + 0.62f - 0.98f * sc
+                : VehicleTypes.SEAT_Y[t] + (pose == 0 ? 0.10f : 0.06f) - 0.98f * sc;
+        // local -> world with the full body attitude (lean on bikes, pitch on slopes)
+        vehMatrix(v, tmpMat);
+        float wx = tmpMat[0] * lx + tmpMat[4] * ly + tmpMat[8] * lz + tmpMat[12];
+        float wy = tmpMat[1] * lx + tmpMat[5] * ly + tmpMat[9] * lz + tmpMat[13];
+        float wz = tmpMat[2] * lx + tmpMat[6] * ly + tmpMat[10] * lz + tmpMat[14];
+        poseSeat = pose;
+        poseSeatPedal = v.wheelSpin;
+        drawHuman = gs.playerHuman;
+        drawSoldier(0, wx, wy, wz, v.yaw, pose == 3 ? gs.pitch : 0f, 0f, false, 0f, true, gs.playerAnimPhase,
+                gs.currentWeapon, 0f, false, false, 0f, pose == 3 ? 0.6f : 0f);
+        drawHuman = -1;
+        poseSeat = -1;
+    }
+
+    /** Rotate bones b0..b1 about the X axis through the posed joint of bone `jb` (bind position jx,jy,jz). */
+    private void rotBonesX(int b0, int b1, int jb, float jx, float jy, float jz, float ang) {
+        int o = jb * 12;
+        float py = poseB[o + 4] * jx + poseB[o + 5] * jy + poseB[o + 6] * jz + poseB[o + 7];
+        float pz = poseB[o + 8] * jx + poseB[o + 9] * jy + poseB[o + 10] * jz + poseB[o + 11];
+        float c = (float) Math.cos(ang), s = (float) Math.sin(ang);
+        for (int b = b0; b <= b1; b++) {
+            int q = b * 12;
+            for (int col = 0; col < 4; col++) {
+                float r1 = poseB[q + 4 + col], r2 = poseB[q + 8 + col];
+                if (col == 3) { r1 -= py; r2 -= pz; }
+                float n1 = c * r1 - s * r2, n2 = s * r1 + c * r2;
+                if (col == 3) { n1 += py; n2 += pz; }
+                poseB[q + 4 + col] = n1; poseB[q + 8 + col] = n2;
+            }
+        }
+    }
+
+    /** Seated legs: thighs forward from the hips, shins down from the knees (bind joints from soldier_bind.npz). */
+    private void applySeatPose(int pose) {
+        if (pose == 3) return;                      // tank commander stands in the hatch
+        float thigh, knee, tl = 0f, tr = 0f;
+        if (pose == 0) { thigh = -1.45f; knee = 1.35f; }
+        else if (pose == 1) { thigh = -1.05f; knee = 1.30f; }
+        else { thigh = -1.0f; knee = 1.25f; float p = (float) Math.sin(poseSeatPedal * 0.6f) * 0.38f; tl = p; tr = -p; }
+        rotBonesX(14, 17, 14, 0.095f, 0.9802f, 0.0013f, thigh + tl);
+        rotBonesX(15, 17, 15, 0.0961f, 0.5591f, 0.0142f, knee - tl * 0.6f);
+        rotBonesX(18, 21, 18, -0.095f, 0.9802f, -0.0006f, thigh + tr);
+        rotBonesX(19, 21, 19, -0.096f, 0.5595f, 0.0191f, knee - tr * 0.6f);
+        gunHidden = true;                           // hands go to the wheel / handlebar
+    }
+
     private void drawVehicle(int type, float x, float y, float z, float yaw, float spin, float steer) {
         int t = VehicleTypes.clampType(type);
         Matrix.setIdentityM(charRoot, 0);
@@ -1135,7 +1394,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         float spec = sh < 0.5f ? 0.05f : (t == VehicleTypes.TANK || t == VehicleTypes.ARMORED ? 0.35f : 0.85f);
         GxAssets.GpuMesh body = vehMesh[t] != null ? vehMesh[t] : jeep;
-        drawStatic(body, texWhite, charRoot, vr, vg, vb, 1f, 0f, spec, 0.2f, 0);
+        drawStatic(body, texWhite, charRoot, vr, vg, vb, 1f, 0f, spec, 0.2f, sh < 0.5f ? 0 : 6);     // v10 clear-coat
         // emergency light bar flash
         if (!shadowPass && VehicleTypes.canSiren(t) && sh > 0.5f && ((int) (gs.clock * 4f) & 1) == 0 && muzzle != null) {
             Matrix.setIdentityM(tmpMat, 0);
@@ -1172,7 +1431,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private void drawV7Solids(float focusX, float focusZ) {
         float cx = camPos[0], cz = camPos[2];
         // ---- Rakshas bosses ----
-        if (gs.rakshas != null && rakBody != null) {
+        if (gs.rakshas != null && gorBody != null && gorArmL != null && gorLegL != null) drawGorillas(cx, cz, focusX, focusZ);
+        else if (gs.rakshas != null && rakBody != null) {
             for (int i = 0; i < gs.rakshas.mons.size(); i++) {
                 Rakshas.Mon m = gs.rakshas.mons.get(i);
                 if (dist2(m.x, m.z, cx, cz) > 420f * 420f) continue;
@@ -1239,11 +1499,15 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
                 float[] d = map.deco.get(i);
                 int id = (int) d[0];
                 float dd = dist2(d[1], d[3], cx, cz);
-                float far = id == BigMap.DECO_STATUE ? 900f : (id >= LandmarkMeshes.FIRST ? LandmarkMeshes.drawDist(id) : 260f);
+                float far = id == BigMap.DECO_STATUE ? 900f : (id == BigMap.DECO_ZIPTOWER ? 560f
+                        : (id >= LandmarkMeshes.FIRST ? LandmarkMeshes.drawDist(id) : 260f));
                 if (dd > far * far) continue;
                 float shR = id >= LandmarkMeshes.FIRST && id != LandmarkMeshes.FOOD_STALL ? 46f + LandmarkMeshes.radius(id) : 46f;
                 if (shadowPass && dist2(d[1], d[3], focusX, focusZ) > shR * shR) continue;
                 if (id == BigMap.DECO_GHOST) continue;     // translucent pass
+                float cr = (id >= LandmarkMeshes.FIRST ? LandmarkMeshes.radius(id) + 6f : 12f) * Math.max(1f, d[5]);
+                if (id == BigMap.DECO_ZIPTOWER) cr = 14f * Math.max(1f, d[5]);
+                if (!inView(d[1], d[2] + cr * 0.5f, d[3], cr)) continue;
                 if (id == BigMap.DECO_STATUE) {
                     soldierScale = d[5];
                     statueR = 1.65f; statueG = 1.28f; statueB = 0.42f;
@@ -1319,6 +1583,15 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         // alpha: smoke grenades (thick white clouds), wreck smoke, ghosts
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA);
+        // v10: tinted vehicle glazing (see-through, so drivers / seats / dashboards are visible)
+        for (int i = 0; i < gs.vehicles.size(); i++) {
+            GameState.Vehicle v = gs.vehicles.get(i);
+            int t = VehicleTypes.clampType(v.type);
+            if (vehGlass[t] == null || v.wrecked || dist2(v.x, v.z, camPos[0], camPos[2]) > 160f * 160f) continue;
+            if (!inView(v.x, v.y + 1.2f, v.z, VehicleTypes.HALF_L[t] + 1.5f)) continue;
+            vehMatrix(v, modelMat);
+            drawStatic(vehGlass[t], texWhite, modelMat, 1.5f, 1.65f, 1.8f, 0.42f, 0f, 1.3f, 0.45f, 6);
+        }
         for (int i = 0; i < gs.blasts.size(); i++) {
             float[] b = gs.blasts.get(i);
             float age = b[4] / 0.9f, r = b[3];
@@ -1383,6 +1656,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (soldier == null || anims == null) return;
         int wIdx = (weapon >= 0 && weapon < 5) ? weapon : GameState.W_SCAR;
         buildPose(wIdx == GameState.W_USP, speed, sprint, crouch, grounded, phase, death, ads);
+        if (poseSeat >= 0 && death <= 0f) applySeatPose(poseSeat);
 
         // Runtime upper-body pitch aiming around Spine1 + recoil kick
         if (death <= 0f && !gunHidden) {

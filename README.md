@@ -1,4 +1,4 @@
-# Bharat Battle Royale by GX Studio (v9.0)
+# Bharat Battle Royale by GX Studio (v10.0)
 
 A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by **GX Studio**, inspired by Free Fire and BGMI.
 
@@ -20,6 +20,69 @@ A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by
 | ![charminar](screenshots/v8_11_charminar.jpg) | ![sou](screenshots/v8_12_statue_of_unity.jpg) |
 
 <p align="center"><img src="art/app_icon_512.png" width="160" alt="Bharat Battle Royale app icon"/></p>
+
+## What's new in v10.0: 20 Blender heroes, Blender vehicles, gorilla Rakshas, ziplines
+
+| 20 heroes with 1 active skill each (Gold Royale shop) | Hero skill button with a cooldown |
+|---|---|
+| ![heroes](screenshots/v10_01_heroes_screen.jpg) | ![skill](screenshots/v10_08_hero_skill_cooldown.jpg) |
+| **Driver now visible in the seat (open-top jeep)** | **Rider seated on the motorcycle** |
+| ![jeep](screenshots/v10_02_jeep_driver_visible.jpg) | ![moto](screenshots/v10_03_moto_rider_visible.jpg) |
+| **15 vehicles rebuilt in Blender (interiors and glass)** | **Clear-coat paint shader and the vehicle row** |
+| ![vehicles](screenshots/v10_04_blender_vehicles.jpg) | ![showroom](screenshots/v10_11_clearcoat_showroom.jpg) |
+| **Gorilla Rakshas in-game** | **Gorilla Rakshas Blender model** |
+| ![gorilla](screenshots/v10_05_gorilla_rakshas_ingame.jpg) | ![gorilla blender](screenshots/v10_06_gorilla_rakshas_blender.jpg) |
+| **Ziplines between major cities** | **Bots fight each other (100 → 57 alive, 0 player kills)** |
+| ![zip](screenshots/v10_07_zipline_ride.jpg) | ![bots](screenshots/v10_09_bots_fight_each_other.jpg) |
+
+![faces](screenshots/v10_10_hero_faces_blender.jpg)
+
+### Characters: better faces and muscles, and 20 heroes
+- 20 new MPFB/MakeHuman humans, built in Blender 4.2 by `tools/blender/gen_characters.py`. Each has a muscular body, a detailed face, beards and moustaches, hair, an outfit and an LOD1.
+- Hero names: Ramesh, Mahesh, Alok, Akash, Pankaj, Sunil, Sushil, Manoj, Reyansh, Sanjay, Mahendra, Jhonny, Vikram, Arjun, Gurpreet, Rohit, Priya, Anjali, Meera and Kavya.
+- **Each hero has one active skill on a cooldown button**: Desi Ilaaj heal, Iron shield, Langar Seva, Rush, Smoke, Leap, Scan (bots shown on the minimap), Maya decoy, Ghost, Bijli stun and Brahmastra artillery.
+- **Ramesh, Alok, Pankaj and Priya are free.** The rest cost 450–1200 Gold Royale, earned in matches.
+- The HEROES screen shows Blender-rendered portraits and a 3D preview. Heroes are lazy-loaded so RAM stays low.
+
+### Vehicles: new structure and shaders, and a visible driver
+- All 15 vehicles were rebuilt in Blender by `tools/blender/gen_vehicles.py`.
+  - Bevelled bodies with wheel arches, door lines, grilles, lights, plates and mirrors.
+  - **Full interiors**: seats, dashboard and steering wheel.
+  - **Separate see-through tinted glass.**
+  - New wheels with tread.
+  - Indian vehicles: kaali-peeli taxi, green-and-yellow auto tempo, a painted goods truck with a "Horn OK Please" board, a Bullet-style motorcycle and an open-top 4x4.
+- **Fixed the driver becoming invisible.** Your hero now sits in the driver seat:
+  - car, bike and cycle poses, with pedalling on the cycle;
+  - the tank commander stands in the hatch.
+- New **clear-coat paint shader**, with a Fresnel sky reflection and a sun glint.
+- The EXIT button moved off-centre so it no longer hides the driver.
+
+### Gorilla Rakshas
+- The Rakshas is now a 4.6 m Blender **giant silverback gorilla** (`tools/blender/gen_gorilla.py`), with horns, tusks, glowing eyes, a red tilak and war paint.
+- It is animated in code:
+  - knuckle-walking,
+  - rearing up into a **two-fist ground smash**,
+  - **beating its chest** when it roars.
+- It has a new **fur shader**: wrap lighting, back-lit sheen and strand noise.
+
+### Bharat map
+- **Roads repaired.** 607 buildings were re-placed with **0 on roads**.
+- **10 ziplines between major cities**, carried by Blender 19 m lattice towers:
+  - Delhi–Agra, Agra–Jaipur and Jaipur–Kota;
+  - Mumbai–Goa and Mumbai–Ahmedabad;
+  - Lucknow–Varanasi and Delhi–Lucknow;
+  - Hyderabad–Bengaluru and Bengaluru–Chennai;
+  - Kolkata–Patna.
+- How a ride works:
+  - walk up to a tower and tap ZIPLINE;
+  - the winch lifts you up and you ride the cable;
+  - tap JUMP to drop off mid-line.
+- Cables show on the minimap.
+
+### AI, graphics and performance
+- **Bots now fight each other, not only you.** Each bot picks the nearest threat, which can be another bot, a squad or you.
+- **Frustum culling** was added for vehicles, bots, landmarks, deco and the Rakshas, which cuts lag on the Bharat map.
+- New material modes (paint and fur) were added to the lit shader.
 
 ## What's new in v9.0: Blender characters, real trees and roads, no getting stuck
 

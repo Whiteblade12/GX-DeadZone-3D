@@ -410,7 +410,78 @@ for p in pois:
 for (x0, z0, x1, z1) in streets:
     L = max(abs(x1 - x0), abs(z1 - z0)); n = max(2, int(L / 5))
     roads.append((np.stack([np.linspace(x0, x1, n), np.linspace(z0, z1, n)], 1), 2))
+# v10: ring road around every town joins all street ends (streets no longer stop dead in the grass);
+# the ring is split wherever it would run into the sea.
+rings = 0
+for p in pois:
+    if p["kind"] not in TOWN_KINDS:
+        continue
+    px, pz, r = p["x"], p["z"], p["r"] + 9.0      # just outside the outer frontage houses
+    n = max(24, int(2 * math.pi * r / 5.0))
+    ang = np.linspace(0, 2 * math.pi, n + 1)
+    ring = np.stack([px + r * np.cos(ang), pz + r * np.sin(ang)], 1)
+    ok = np.array([sample(SD, x, z) >= 6.0 and 4 < x < S - 4 and 4 < z < S - 4 for x, z in ring])
+    if ok.all():
+        roads.append((ring, 2)); rings += 1
+        continue
+    # rotate so the run starts at a gap, then emit each land arc
+    k0 = int(np.argmin(ok)); ring = np.roll(ring[:-1], -k0, 0); ok = np.roll(ok[:-1], -k0)
+    run = []
+    for q, good in zip(ring, ok):
+        if good: run.append(q)
+        else:
+            if len(run) >= 4: roads.append((np.array(run), 2)); rings += 1
+            run = []
+    if len(run) >= 4: roads.append((np.array(run), 2)); rings += 1
+log("town ring roads:", rings)
+# v10: close junction gaps - a road end that stops short of another road is extended onto it
+def _snap_ends():
+    fixed = 0
+    for ri in range(len(roads)):
+        pts, kind = roads[ri]
+        for end in (0, -1):
+            e = pts[end]
+            best, bq = 15.0, None
+            for rj, (q, kj) in enumerate(roads):
+                if rj == ri: continue
+                a = q[:-1]; b = q[1:]; ab = b - a
+                t = np.clip(((e - a) * ab).sum(1) / ((ab * ab).sum(1) + 1e-9), 0, 1)
+                pr = a + ab * t[:, None]
+                dd = np.hypot(*(pr - e).T)
+                k = int(dd.argmin())
+                if dd[k] < best: best, bq = float(dd[k]), pr[k]
+            hw = 4.6 if kind == 0 else (3.3 if kind == 1 else 3.8)
+            if bq is not None and best > 0.5:
+                n = max(2, int(best / 2.5) + 1)
+                ext = np.stack([np.linspace(e[0], bq[0], n), np.linspace(e[1], bq[1], n)], 1)[1:]
+                pts = np.concatenate([pts, ext], 0) if end == -1 else np.concatenate([ext[::-1], pts], 0)
+                fixed += 1
+        roads[ri] = (pts, kind)
+    log("road ends snapped onto junctions:", fixed)
+_snap_ends()
 road_tree = cKDTree(np.concatenate([p for p, k in roads], 0))
+# dense road samples (1.5 m) with half-widths for exact footprint tests
+_rs, _rw = [], []
+for pts_, k_ in roads:
+    hw_ = 4.6 if k_ == 0 else (3.3 if k_ == 1 else 3.8)
+    for i in range(len(pts_) - 1):
+        a, b = pts_[i], pts_[i + 1]
+        n = max(1, int(np.hypot(*(b - a)) / 1.5))
+        for t in np.arange(n) / n:
+            _rs.append(a + (b - a) * t); _rw.append(hw_)
+    _rs.append(pts_[-1]); _rw.append(hw_)
+ROAD_PTS = np.array(_rs); ROAD_HW = np.array(_rw); road_dense = cKDTree(ROAD_PTS)
+
+def road_clear(x0, z0, x1, z1, margin=1.5):
+    """True when no road (incl. its half-width + margin) touches the rectangle."""
+    cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+    rad = math.hypot(x1 - x0, z1 - z0) / 2 + 4.6 + margin
+    idx = road_dense.query_ball_point([cx, cz], r=rad)
+    if not idx: return True
+    P = ROAD_PTS[idx]; hw = ROAD_HW[idx] + margin
+    dx = np.maximum(np.maximum(x0 - P[:, 0], P[:, 0] - x1), 0)
+    dz = np.maximum(np.maximum(z0 - P[:, 1], P[:, 1] - z1), 0)
+    return bool((np.hypot(dx, dz) >= hw).all())
 
 # ------------------------------------------------------------------ landmarks (placed beside their city)
 LM_FOOT = {"taj": (46, 58), "india_gate": (18, 12), "qutub": (12, 12), "gateway": (22, 14), "charminar": (18, 18),
@@ -436,7 +507,8 @@ def lm_fits(x, z, w, d, others_r=4.0, slope_tol=9.0, skip_road=False, host=None)
     for cx, cz in ((x, z), (x - w / 2, z - d / 2), (x + w / 2, z - d / 2), (x - w / 2, z + d / 2), (x + w / 2, z + d / 2)):
         if sample(SD, cx, cz) < 8.0 or sample(river_core, cx, cz) < 6.0:
             return False
-    if not skip_road and road_tree.query_ball_point([x, z], r=max(w, d) * 0.62 + 5.0):
+    if not skip_road and (road_tree.query_ball_point([x, z], r=max(w, d) * 0.62 + 5.0)
+                          or not road_clear(x - w / 2, z - d / 2, x + w / 2, z + d / 2, 2.0)):
         return False
     for o in occupied:
         if x - w / 2 - 6 < o[2] and x + w / 2 + 6 > o[0] and z - d / 2 - 6 < o[3] and z + d / 2 + 6 > o[1]:
@@ -568,7 +640,9 @@ for pts, kind in roads:
                             "z1": float(pts[b][1]), "y": float(deck), "w": 9.0 if kind == 0 else 7.0})
     hw = 4.6 if kind == 0 else (3.3 if kind == 1 else 3.8)
     road_data.append({"kind": kind, "w": hw * 2, "pts": [[round(float(p[0]), 1), round(float(p[1]), 1), round(float(y), 2)]
-                                                         for p, y in zip(pts[::2], prof[::2])], "water": bool(water.any())})
+                                                         for p, y in ((pts[i_], prof[i_]) for i_ in
+                                                             (list(range(0, len(pts) - 1, 2)) + [len(pts) - 1]))],
+                      "water": bool(water.any())})   # v10: always keep the true end point (no gap at junctions)
     for p, y, wtr in zip(pts, prof, water):
         if wtr:
             continue
@@ -602,6 +676,19 @@ def place(t, x, z, rot, variant=0, pad=1.5, check_road=True):
     w, d = FOOT[t]
     if rot % 2 == 1:
         w, d = d, w
+    if not road_clear(x - w / 2, z - d / 2, x + w / 2, z + d / 2, 1.2):
+        if check_road:
+            return False
+        # v10: special compounds are nudged off the road (never built on the asphalt)
+        for r_ in (4, 8, 12, 16):
+            ok = False
+            for ox, oz in ((r_, 0), (-r_, 0), (0, r_), (0, -r_), (r_, r_), (-r_, -r_), (r_, -r_), (-r_, r_)):
+                if road_clear(x + ox - w / 2, z + oz - d / 2, x + ox + w / 2, z + oz + d / 2, 1.2):
+                    x, z, ok = x + ox, z + oz, True
+                    break
+            if ok: break
+        else:
+            return False
     x0, z0, x1, z1 = x - w / 2 - pad, z - d / 2 - pad, x + w / 2 + pad, z + d / 2 + pad
     if x0 < 40 or z0 < 40 or x1 > S - 40 or z1 > S - 40:
         return False
@@ -695,6 +782,32 @@ for p in pois:
         for k in range(6):
             place(2, px + br.uniform(-r, r) * 0.8, pz + br.uniform(-r, r) * 0.5, int(br.integers(0, 4)))
         place(3, px + r * 0.95, pz - r * 0.85, 0); place(9, px - r * 0.9, pz + r * 0.9, 0)
+
+# v10 infill: houses that used to sit on the asphalt are re-built in free blocks, facing the nearest road
+fill_rng = np.random.default_rng(1010)
+infill = 0
+for p in pois:
+    if p["kind"] not in ("city", "town"):
+        continue
+    px, pz, r = p["x"], p["z"], p["r"]
+    target = int((0.0046 if p["kind"] == "city" else 0.0034) * math.pi * r * r)
+    have = sum(1 for b in buildings if (b[1] - px) ** 2 + (b[2] - pz) ** 2 < (r + 12) ** 2)
+    for k in range(3000):
+        if have >= target:
+            break
+        a = fill_rng.uniform(0, 2 * math.pi); rr = r * math.sqrt(fill_rng.uniform(0.04, 1.0))
+        x, z = px + math.cos(a) * rr, pz + math.sin(a) * rr
+        dd, qi = road_dense.query([x, z])
+        if dd > 34:            # keep the infill on the street grid (no houses floating in fields)
+            continue
+        qx, qz = ROAD_PTS[qi]
+        if abs(qx - x) > abs(qz - z): rot = 1 if qx > x else 3
+        else: rot = 0 if qz > z else 2
+        roll = fill_rng.random()
+        t = (0 if roll < 0.5 else (1 if roll < 0.8 else 2)) if p["kind"] == "city" else (1 if roll < 0.5 else 2)
+        if place(t, x, z, rot, int(fill_rng.integers(0, 4)), pad=1.2):
+            have += 1; infill += 1
+log("v10 infill buildings:", infill)
 
 # scattered farmhouses / dhabas in the countryside
 far = 0

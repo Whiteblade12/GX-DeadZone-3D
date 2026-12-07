@@ -23,6 +23,8 @@ public final class Rakshas {
         public float x, y, z, yaw, vx, vy, vz;
         public float hp = 3200f, maxHp = 3200f;
         public float timer, stateT, bob, hurt, swing, roarT, leapCd, smashCd, deathT, aura;
+        public float roarMax;              // v10: chest-beat window = first 2.4 s after a roar starts
+        public float walkPh;               // v10: knuckle-walk gait phase
         public float tx, tz;               // roam target
         public int targetBot = -1;         // index into enemies, -1 = player
         public boolean alive = true;
@@ -45,7 +47,7 @@ public final class Rakshas {
     public void update(float dt) {
         clock += dt;
         if (warnT > 0f) warnT -= dt;
-        if (!awakened && (clock >= AWAKEN_AT || (GameState.qaRak && clock >= 6f))) awaken();
+        if (!awakened && (clock >= AWAKEN_AT || (GameState.qaRak && clock >= 0.4f))) awaken();
         for (int i = mons.size() - 1; i >= 0; i--) {
             Mon m = mons.get(i);
             if (m.state == DYING) {
@@ -77,7 +79,7 @@ public final class Rakshas {
                 m.x = x; m.z = z;
                 break;
             }
-            if (GameState.qaRak && k == 0) { m.x = gs.posX + (float) Math.sin(gs.yaw) * 30f; m.z = gs.posZ + (float) Math.cos(gs.yaw) * 30f; }
+            if (GameState.qaRak && k == 0) { m.x = gs.posX + (float) Math.sin(gs.yaw) * 17f; m.z = gs.posZ + (float) Math.cos(gs.yaw) * 17f; }
             m.y = gs.groundY(m.x, m.z) + 0.6f;
             m.yaw = rng.nextFloat() * 6.283f;
             m.tx = m.x; m.tz = m.z;
@@ -93,6 +95,7 @@ public final class Rakshas {
     private void step(Mon m, float dt) {
         m.stateT += dt;
         m.bob += dt;
+        m.walkPh += dt * (0.8f + (float) Math.sqrt(m.vx * m.vx + m.vz * m.vz) * 0.55f);
         if (m.hurt > 0f) m.hurt -= dt;
         if (m.smashCd > 0f) m.smashCd -= dt;
         if (m.leapCd > 0f) m.leapCd -= dt;
@@ -145,6 +148,7 @@ public final class Rakshas {
                 else if (hunting && td > 14f && td < 42f && m.leapCd <= 0f) startLeap(m, tgx, tgz);
                 if (hunting && m.roarT <= 0f) {
                     m.roarT = 9f + rng.nextFloat() * 6f;
+                    m.roarMax = m.roarT;
                     if (gs.sound != null) gs.sound.playRoar((float) Math.hypot(gs.posX - m.x, gs.posZ - m.z));
                 }
                 break;

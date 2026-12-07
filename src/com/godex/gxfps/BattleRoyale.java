@@ -170,6 +170,21 @@ public final class BattleRoyale {
             gs.airPhase = GameState.AIR_NONE;
             gs.posX = GameState.qaX; gs.posZ = GameState.qaZ; gs.posY = gs.groundY(gs.posX, gs.posZ);
             gs.onGround = true; gs.pitch = -0.1f; gs.yaw = gs.bodyYaw = GameState.qaYaw;
+            if (GameState.qaVeh >= 0) {
+                float fx = (float) Math.sin(gs.yaw), fz = (float) Math.cos(gs.yaw), rx = (float) Math.cos(gs.yaw), rz = -(float) Math.sin(gs.yaw);
+                for (int t = 0; t < VehicleTypes.COUNT; t++) {
+                    GameState.Vehicle v = new GameState.Vehicle();
+                    v.type = t;
+                    boolean mine = t == VehicleTypes.clampType(GameState.qaVeh);
+                    float off = mine ? 0f : 9f + (t % 5) * 6.5f;
+                    float row = mine ? 0f : 10f + (t / 5) * 13f;
+                    v.x = gs.posX + fx * row - rx * off; v.z = gs.posZ + fz * row - rz * off;
+                    v.yaw = gs.yaw + (mine ? 0f : 1.2f); v.y = gs.groundY(v.x, v.z);
+                    v.hp = v.maxHp = VehicleTypes.HP[t];
+                    gs.vehicles.add(v);
+                    if (mine) gs.drivingVehicle = v;
+                }
+            }
         }
     }
 

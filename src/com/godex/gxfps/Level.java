@@ -156,6 +156,9 @@ public class Level {
         public final List<float[]> deco = new ArrayList<float[]>();     // landmark meshes {meshId, x, y, z, yaw, scale}
         public final List<String> landmarkNames = new ArrayList<String>();
         public final List<float[]> landmarks = new ArrayList<float[]>(); // {x, z, r}
+        // v10 ziplines {ax,ay,az, bx,by,bz, sag, len, towerA x,y,z, towerB x,y,z}; names "DELHI|AGRA"
+        public final List<float[]> ziplines = new ArrayList<float[]>();
+        public final List<String> zipNames = new ArrayList<String>();
     }
 
     // Pickup type IDs:

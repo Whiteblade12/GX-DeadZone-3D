@@ -1,4 +1,4 @@
-# GX Studio - v9 character factory (Blender 4.2 + MPFB 2.0.18, CC0 MakeHuman assets only)
+# GX Studio - v10 hero factory (20 named Indian heroes; v9 soldier factory upgraded) (Blender 4.2 + MPFB 2.0.18, CC0 MakeHuman assets only)
 # Builds realistic Indian soldier/commando humans, models extra gear (turban, beard, shemagh, beret,
 # plate-carrier vest, pouches, hydration pack), curls fingers into a rifle grip, decimates to mobile
 # budgets, packs one UV atlas, bakes diffuse+AO with Cycles and exports skinning data (LOD0 + LOD1).
@@ -27,38 +27,79 @@ URBAN_BLACK = [(0.0, (0.035, 0.035, 0.04)), (0.55, (0.06, 0.06, 0.07))]
 OLIVE = [(0.0, (0.07, 0.085, 0.035)), (0.55, (0.085, 0.1, 0.045))]
 KHAKI = [(0.0, (0.36, 0.26, 0.13)), (0.6, (0.4, 0.3, 0.16))]
 
+GREY_DIGI = [(0.0, (0.05, 0.05, 0.05)), (0.35, (0.12, 0.12, 0.115)), (0.6, (0.2, 0.2, 0.19)), (0.8, (0.08, 0.085, 0.08))]
+KHAKI2 = [(0.0, (0.3, 0.22, 0.12)), (0.6, (0.36, 0.27, 0.15))]
+
+def H(id, g=1.0, age=0.45, mus=0.75, wt=0.55, ht=0.6, prop=0.75, race=(0.45, 0.35, 0.2), skin="middleage_asian_male", tint=(0.78, 0.58, 0.44),
+      suit="male_casualsuit01", camo=None, suit_tint=None, hair="short02", helmet=None, boots="shoes02", boot_tint=(0.2, 0.16, 0.12),
+      gloves=False, vest=None, pack=False, extra=(), brows="eyebrow006", hat=None, **kw):
+    d = dict(id=id, gender=g, age=age, muscle=mus, weight=wt, height=ht, prop=prop, race=race, skin=skin, tint=tint, suit=suit,
+             camo=camo, suit_tint=suit_tint, hair=hair, helmet=helmet, boots=boots, boot_tint=boot_tint, gloves=gloves, vest=vest,
+             pack=pack, extra=list(extra), brows=brows, hat=hat)
+    d.update(kw); return d
+
 CHARS = [
-    dict(id="para_sf", gender=1.0, age=0.42, muscle=0.82, weight=0.55, height=0.62, prop=0.75,
-         race=(0.50, 0.28, 0.22), skin="middleage_asian_male", tint=(0.82, 0.62, 0.47),
-         suit="male_worksuit01", camo=WOODLAND, hair="short02", helmet=(0.06, 0.07, 0.035),
-         boots="culturalibre_male_boots", boot_tint=(0.25, 0.2, 0.15), gloves=True,
-         vest=(0.06, 0.07, 0.03), pack=True, extra=[]),
-    dict(id="sikh_jawan", gender=1.0, age=0.5, muscle=0.75, weight=0.6, height=0.75, prop=0.7,
-         race=(0.45, 0.42, 0.13), skin="young_asian_male", tint=(0.86, 0.66, 0.5),
-         suit="male_worksuit01", camo=OLIVE, hair=None, helmet=None,
-         boots="culturalibre_male_boots", boot_tint=(0.12, 0.1, 0.08), gloves=False,
-         vest=(0.07, 0.08, 0.035), pack=False, extra=["turban", "beard"], turban=(0.08, 0.09, 0.04)),
-    dict(id="black_cat", gender=1.0, age=0.38, muscle=0.9, weight=0.5, height=0.6, prop=0.8,
-         race=(0.45, 0.20, 0.35), skin="middleage_asian_male", tint=(0.66, 0.48, 0.35),
-         suit="male_worksuit01", camo=URBAN_BLACK, hair="short04", helmet=(0.05, 0.05, 0.055),
-         boots="culturalibre_male_boots", boot_tint=(0.08, 0.08, 0.08), gloves=True,
-         vest=(0.045, 0.045, 0.05), pack=True, extra=[]),
-    dict(id="desert_cmdo", gender=1.0, age=0.47, muscle=0.7, weight=0.5, height=0.55, prop=0.7,
-         race=(0.40, 0.35, 0.25), skin="middleage_asian_male", tint=(0.74, 0.54, 0.4),
-         suit="male_worksuit01", camo=DESERT, hair="short02", helmet=(0.3, 0.23, 0.13),
-         boots="culturalibre_male_boots", boot_tint=(0.55, 0.45, 0.32), gloves=True,
-         vest=(0.3, 0.22, 0.12), pack=False, extra=["shemagh"], shemagh=(0.6, 0.5, 0.36)),
-    dict(id="female_cmdo", gender=0.0, age=0.38, muscle=0.65, weight=0.45, height=0.6, prop=0.8,
-         race=(0.45, 0.40, 0.15), skin="young_asian_female", tint=(0.84, 0.64, 0.5),
-         suit="male_worksuit01", camo=WOODLAND, hair="ponytail01", helmet=None,
-         boots="toigo_ankle_boots_female", boot_tint=(0.2, 0.17, 0.12), gloves=False,
-         vest=(0.065, 0.075, 0.032), pack=False, extra=["beret"], beret=(0.36, 0.05, 0.07)),
-    dict(id="crpf_jawan", gender=1.0, age=0.55, muscle=0.6, weight=0.62, height=0.55, prop=0.6,
-         race=(0.42, 0.33, 0.25), skin="young_asian_male", tint=(0.75, 0.56, 0.42),
-         suit="male_worksuit01", camo=KHAKI, hair="short04", helmet=None,
-         boots="culturalibre_male_boots", boot_tint=(0.06, 0.05, 0.05), gloves=False,
-         vest=None, pack=False, extra=["beret", "moustache"], beret=(0.06, 0.09, 0.22)),
+    H("ramesh", age=0.52, mus=0.62, wt=0.62, suit="male_casualsuit01", suit_tint=(0.45, 0.55, 0.8), hair="short01", extra=["moustache"]),
+    H("mahesh", age=0.45, mus=1.0, wt=0.68, ht=0.7, skin="young_asian_male", tint=(0.7, 0.52, 0.4), suit="male_worksuit01", camo=OLIVE,
+      boots="toigo_ankle_boots_male", boot_tint=(0.12, 0.1, 0.08), vest=(0.07, 0.08, 0.035), pack=True, extra=["beard"], hair="short02"),
+    H("alok", age=0.33, mus=0.85, wt=0.45, skin="young_asian_male", tint=(0.82, 0.62, 0.47), suit="male_casualsuit04", suit_tint=(0.95, 0.45, 0.15),
+      hair="short03", boots="shoes05"),
+    H("akash", age=0.3, mus=0.9, wt=0.42, skin="young_asian_male", tint=(0.74, 0.55, 0.42), suit="male_casualsuit02", suit_tint=(0.85, 0.18, 0.14),
+      hair="short04", boots="shoes03"),
+    H("pankaj", age=0.42, mus=0.82, suit="male_worksuit01", camo=WOODLAND, helmet=(0.06, 0.07, 0.035), boots="toigo_ankle_boots_male",
+      boot_tint=(0.25, 0.2, 0.15), gloves=True, vest=(0.06, 0.07, 0.03), pack=True),
+    H("sunil", age=0.47, mus=0.72, wt=0.5, ht=0.55, race=(0.40, 0.35, 0.25), tint=(0.74, 0.54, 0.4), suit="male_worksuit01", camo=DESERT,
+      helmet=(0.3, 0.23, 0.13), boots="toigo_ankle_boots_male", boot_tint=(0.55, 0.45, 0.32), gloves=True, vest=(0.3, 0.22, 0.12),
+      extra=["shemagh"], shemagh=(0.6, 0.5, 0.36)),
+    H("sushil", age=0.55, mus=0.62, wt=0.62, ht=0.55, skin="young_asian_male", tint=(0.75, 0.56, 0.42), suit="male_worksuit01", camo=KHAKI2,
+      boots="toigo_ankle_boots_male", boot_tint=(0.06, 0.05, 0.05), hair="short04", extra=["beret", "moustache"], beret=(0.06, 0.09, 0.22)),
+    H("manoj", age=0.5, mus=0.8, wt=0.6, suit="male_worksuit01", camo=GREY_DIGI, boots="toigo_ankle_boots_male", boot_tint=(0.1, 0.1, 0.1),
+      vest=(0.1, 0.1, 0.1), pack=True, hair="short01", extra=["beard"]),
+    H("reyansh", age=0.2, mus=0.55, wt=0.4, ht=0.55, skin="young_asian_male", tint=(0.86, 0.66, 0.52), suit="male_casualsuit05",
+      suit_tint=(0.25, 0.75, 0.65), hair="short03", boots="shoes04"),
+    H("sanjay", age=0.4, mus=1.0, wt=0.78, ht=0.72, race=(0.35, 0.25, 0.4), skin="young_african_male", tint=(0.86, 0.68, 0.55),
+      suit="male_casualsuit06", suit_tint=(0.32, 0.32, 0.34), hair=None, boots="shoes01", extra=["beard"]),
+    H("mahendra", age=0.55, mus=0.72, wt=0.55, ht=0.62, suit="male_casualsuit03", suit_tint=(0.25, 0.4, 0.85), hair="long01", boots="shoes01",
+      extra=["moustache"]),
+    H("jhonny", age=0.36, mus=0.78, wt=0.5, skin="young_asian_male", tint=(0.8, 0.6, 0.46), suit="toigo_male_suit_3", suit_tint=(0.2, 0.2, 0.24),
+      hair="short02", hat="fedora01", boots="shoes06"),
+    H("vikram", age=0.38, mus=0.92, wt=0.5, race=(0.45, 0.20, 0.35), tint=(0.66, 0.48, 0.35), suit="male_worksuit01", camo=URBAN_BLACK,
+      helmet=(0.05, 0.05, 0.055), boots="toigo_ankle_boots_male", boot_tint=(0.08, 0.08, 0.08), gloves=True, vest=(0.045, 0.045, 0.05), pack=True),
+    H("arjun", age=0.3, mus=0.88, wt=0.45, skin="young_asian_male", tint=(0.76, 0.57, 0.43), suit="male_worksuit01", camo=WOODLAND,
+      boots="toigo_ankle_boots_male", gloves=True, vest=(0.07, 0.08, 0.035), hair="short04"),
+    H("gurpreet", age=0.5, mus=0.78, wt=0.6, ht=0.75, prop=0.7, race=(0.45, 0.42, 0.13), skin="young_asian_male", tint=(0.86, 0.66, 0.5),
+      suit="male_worksuit01", camo=OLIVE, hair=None, boots="toigo_ankle_boots_male", boot_tint=(0.12, 0.1, 0.08), vest=(0.07, 0.08, 0.035),
+      extra=["turban", "beard"], turban=(0.55, 0.32, 0.06)),
+    H("rohit", age=0.34, mus=0.82, wt=0.5, skin="young_asian_male", tint=(0.72, 0.53, 0.4), suit="male_casualsuit02", suit_tint=(0.12, 0.12, 0.13),
+      hair="short02", gloves=True, boots="toigo_ankle_boots_male", boot_tint=(0.1, 0.08, 0.07)),
+    H("priya", g=0.0, age=0.3, mus=0.6, wt=0.45, skin="young_asian_female", tint=(0.84, 0.64, 0.5), suit="female_casualsuit01",
+      suit_tint=(0.85, 0.3, 0.45), hair="ponytail01", boots="toigo_ankle_boots_female", brows="eyebrow010"),
+    H("anjali", g=0.0, age=0.32, mus=0.62, wt=0.42, skin="young_asian_female", tint=(0.8, 0.6, 0.46), suit="female_casualsuit02",
+      suit_tint=(0.22, 0.22, 0.28), hair="braid01", boots="toigo_ankle_boots_female", boot_tint=(0.08, 0.07, 0.07), brows="eyebrow010"),
+    H("meera", g=0.0, age=0.36, mus=0.66, wt=0.45, skin="young_asian_female", tint=(0.84, 0.64, 0.5), suit="male_worksuit01", camo=WOODLAND,
+      hair="bob01", boots="toigo_ankle_boots_female", vest=(0.065, 0.075, 0.032), extra=["beret"], beret=(0.36, 0.05, 0.07), brows="eyebrow010"),
+    H("kavya", g=0.0, age=0.28, mus=0.58, wt=0.42, skin="middleage_asian_female", tint=(0.86, 0.66, 0.52), suit="female_casualsuit01",
+      suit_tint=(0.9, 0.72, 0.3), hair="long01", boots="toigo_ankle_boots_female", brows="eyebrow010"),
 ]
+
+# ------------------------------------------------------------------------------------------------ licence guard
+MPFB_DATA = os.path.expanduser("~/.config/blender/4.2/extensions/.user/user_default/mpfb/data")
+def licence_ok(kind, name):
+    """Reject any asset whose files mention AGPL / CC-BY (we only ship CC0)."""
+    d = os.path.join(MPFB_DATA, kind, name)
+    if not os.path.isdir(d): return True          # system asset (CC0 MakeHuman base)
+    for f in os.listdir(d):
+        if not f.endswith((".mhclo", ".mhmat", ".obj", ".proxy", ".mhskin")): continue
+        try:
+            with open(os.path.join(d, f), errors="ignore") as fh:
+                for i, line in enumerate(fh):
+                    if i > 60: break
+                    l = line.lower()
+                    if "license" in l and ("agpl" in l or "cc-by" in l or "cc by" in l or "attribution" in l):
+                        print("  LICENCE REJECT", kind, name, f, line.strip()); return False
+        except Exception:
+            pass
+    return True
 
 # ------------------------------------------------------------------------------------------------ helpers
 def clear_scene():
@@ -114,6 +155,18 @@ def recolor_fabric(mat, ramp, gain=2.1, scale=4.5, seed=0.0):
     else:
         out = camo
     nt.links.new(out, inp)
+
+def alpha_fill(mat, fill=(0.32, 0.3, 0.28)):
+    """Hair cards: texels with alpha 0 get a hair-coloured fill (the bake ignores alpha -> skin-coloured holes)."""
+    nt, inp, src = base_color_link(mat)
+    if nt is None or src is None: return
+    bsdf = inp.node; ain = bsdf.inputs["Alpha"]
+    asrc = ain.links[0].from_socket if ain.is_linked else None
+    if asrc is None and hasattr(src.node, "outputs") and "Alpha" in src.node.outputs: asrc = src.node.outputs["Alpha"]
+    if asrc is None: return
+    m = nt.nodes.new("ShaderNodeMixRGB"); m.blend_type = "MIX"
+    nt.links.new(asrc, m.inputs["Fac"]); m.inputs["Color1"].default_value = fill + (1,)
+    nt.links.new(src, m.inputs["Color2"]); nt.links.new(m.outputs["Color"], inp)
 
 def tint_material(mat, tint, desat=False, gain=1.0):
     nt, inp, src = base_color_link(mat)
@@ -194,7 +247,7 @@ def eval_to_mesh(ob):
 def tri_count(ob):
     return sum(len(p.vertices) - 2 for p in ob.data.polygons)
 
-def decimate_to(ob, target, merge=0.0):
+def decimate_to(ob, target, merge=0.0, protect=None):
     t = tri_count(ob)
     if t <= target: return
     if merge > 0:
@@ -220,11 +273,20 @@ def decimate_to(ob, target, merge=0.0):
         cur = tri_count(ob)
         if cur <= target * 1.05: break
         md = ob.modifiers.new("dec", "DECIMATE"); md.ratio = max(0.02, target / cur); md.use_collapse_triangulate = True
+        if protect and protect in ob.vertex_groups:
+            # weight-0 (after invert) vertices are expensive to collapse -> the face keeps its detail
+            md.vertex_group = protect; md.invert_vertex_group = True; md.vertex_group_factor = 2.5
         eval_to_mesh(ob)
         if tri_count(ob) >= cur * 0.97:
             md = ob.modifiers.new("dec", "DECIMATE"); md.decimate_type = "UNSUBDIV"; md.iterations = 1
             eval_to_mesh(ob)
         if tri_count(ob) >= cur * 0.97: break
+    if protect and protect in ob.vertex_groups and tri_count(ob) > target * 1.2:
+        # protected regions stalled the collapse: one softer pass (protection 1.0) to reach the mobile budget
+        cur = tri_count(ob)
+        # the protected set alone exceeds the budget -> gentle uniform pass (ratio >= 0.6 keeps fingers/face shape)
+        md = ob.modifiers.new("dec", "DECIMATE"); md.ratio = max(0.6, target * 1.5 / cur); md.use_collapse_triangulate = True
+        eval_to_mesh(ob)
     print("    decimate", ob.name, t, "->", tri_count(ob), "target", target)
 
 # ------------------------------------------------------------------------------------------------ gear
@@ -293,7 +355,7 @@ def make_beret(body, coll, color):
     ob = mesh_obj("beret", bm, new_proc_material("beret_mat", color, 0.10, 120), coll)
     add_group_weights(ob, {"mixamorig:Head": 1.0}); smart_uv(ob); return ob
 
-def make_face_hair(body, coll, kind):
+def make_face_hair(body, coll, kind, card=False):
     """Beard / moustache shell lifted off the face skin."""
     lo, hi, H = head_box(body)
     h = hi[2] - lo[2]; cy = (lo[1] + hi[1]) / 2
@@ -312,11 +374,15 @@ def make_face_hair(body, coll, kind):
             cheek_hi = zr > 0.34 and abs(cc.x) < 0.045
             ok = hw > 0.3 and front and 0.02 <= zr <= 0.40 and not mouth and not cheek_hi
         else:
-            ok = hw > 0.3 and front and 0.27 <= zr <= 0.33 and abs(cc.x) < 0.03 and cc.y < lo[1] + 0.035
+            ok = hw > 0.3 and front and 0.24 <= zr <= 0.36 and abs(cc.x) < 0.045 and cc.y < lo[1] + 0.045
         if not ok: kill.append(f)
     bmesh.ops.delete(bm, geom=kill, context="FACES")
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
     bm.normal_update()
+    if card:   # v10: painted into the atlas (analytic moustache shape), never exported as geometry
+        bm.to_mesh(src.data); bm.free(); src.modifiers.clear(); eval_to_mesh(src)
+        src.name = "CARD_" + kind; src["lo_z"] = float(lo[2]); src["h"] = float(h); src.hide_render = True
+        return src
     for v in bm.verts: v.co += v.normal * (0.006 if kind == "beard" else 0.004)
     bm.to_mesh(src.data); bm.free()
     src.data.materials.clear(); src.data.materials.append(new_proc_material(kind + "_mat", (0.055, 0.042, 0.032), 0.55, 420))
@@ -493,7 +559,7 @@ def export_npz(ob, rig, path):
     return len(pos), len(idx)
 
 # ------------------------------------------------------------------------------------------------ build one
-BUDGET = {"body": 4300, "suit": 3800, "helmet": 1000, "boots": 800, "hair": 1000, "eyes": 200,
+BUDGET = {"body": 6200, "fedora01": 700, "suit": 3800, "helmet": 1000, "boots": 800, "hair": 1000, "eyes": 200,
           "gloves": 500, "turban": 1100, "vest": 1100, "beard": 700, "moustache": 200, "shemagh": 720, "beret": 500}
 
 def build(spec):
@@ -503,12 +569,17 @@ def build(spec):
     info["phenotype"].update({"gender": spec["gender"], "age": spec["age"], "muscle": spec["muscle"], "weight": spec["weight"],
                               "height": spec["height"], "proportions": spec["prop"], "cupsize": 0.45, "firmness": 0.6,
                               "race": {"asian": ra, "caucasian": rc, "african": rf}})
+    if not licence_ok("clothes", spec["suit"]): spec["suit"] = "male_worksuit01" if spec["gender"] > 0.5 else "female_casualsuit01"
+    if not licence_ok("clothes", spec["boots"]): spec["boots"] = "shoes02"
+    if spec["hair"] and not licence_ok("hair", spec["hair"]): spec["hair"] = "short02"
     clothes = ["%s/%s.mhclo" % (spec["suit"], spec["suit"]), "%s/%s.mhclo" % (spec["boots"], spec["boots"])]
+    if spec.get("hat") and licence_ok("clothes", spec["hat"]): clothes.append("%s/%s.mhclo" % (spec["hat"], spec["hat"]))
     if spec["gloves"]: clothes.append("toigo_gloves_short/toigo_gloves_short.mhclo")
     proxy = "male_muscle_13290/male_muscle_13290.proxy" if spec["gender"] > 0.5 else "female_muscle_13442/female_muscle_13442.proxy"
     info.update({"rig": "mixamo", "eyes": "low-poly/low-poly.mhclo",
                  "hair": ("%s/%s.mhclo" % (spec["hair"], spec["hair"])) if (spec["hair"] and not spec["helmet"]) else "",
                  "proxy": proxy, "clothes": clothes,
+                 "eyebrows": "%s/%s.mhclo" % (spec["brows"], spec["brows"]), "eyelashes": "", "teeth": "", "tongue": "",
                  "skin_mhmat": "%s/%s.mhmat" % (spec["skin"], spec["skin"]), "skin_material_type": "MAKESKIN",
                  "clothes_material_type": "MAKESKIN", "eyes_material_type": "MAKESKIN"})
     s = HumanService.get_default_deserialization_settings(); s["subdiv_levels"] = 0
@@ -521,12 +592,21 @@ def build(spec):
     body = find("_muscle_"); suit = find(spec["suit"])
     # ---- materials
     for ms in body.material_slots: tint_material(ms.material, spec["tint"])
-    for ms in suit.material_slots: recolor_fabric(ms.material, spec["camo"], 1.45, 6.0, sum(map(ord, spec["id"])) % 7)
+    for ms in suit.material_slots:
+        if spec.get("camo"): recolor_fabric(ms.material, spec["camo"], 1.45, 6.0, sum(map(ord, spec["id"])) % 7)
+        elif spec.get("suit_tint"): tint_material(ms.material, spec["suit_tint"], desat=True, gain=1.7)
+    brow = find("eyebrow")
+    if brow is not None: objs.remove(brow)
     for o in objs:
         if "helmet" in o.name and spec["helmet"]:
             for ms in o.material_slots: tint_material(ms.material, spec["helmet"], desat=True, gain=1.9)
         if spec["boots"] in o.name:
             for ms in o.material_slots: tint_material(ms.material, spec["boot_tint"], desat=True, gain=1.6)
+        if spec["hair"] and spec["hair"] in o.name:
+            for ms in o.material_slots: alpha_fill(ms.material)
+            for ms in o.material_slots: tint_material(ms.material, (0.30, 0.24, 0.20), desat=True, gain=0.55)
+        if spec.get("hat") and spec["hat"] in o.name:
+            for ms in o.material_slots: tint_material(ms.material, (0.22, 0.17, 0.12), desat=True, gain=1.3)
         if "gloves" in o.name:
             for ms in o.material_slots: tint_material(ms.material, (0.07, 0.065, 0.06), desat=True, gain=1.5)
     # ---- bake masks (rest pose) for body before gear that reads its shape
@@ -539,18 +619,21 @@ def build(spec):
     for md in list(eval_body.modifiers):
         if md.type == "MASK": eval_body.modifiers.remove(md)
     eval_to_mesh(eval_body)
+    hb_lo, hb_hi, _ = head_box(eval_body)
     if spec["helmet"]: gear.append(make_helmet(eval_body, coll, spec["helmet"]))
     if "turban" in spec["extra"]: gear.append(make_turban(eval_body, coll, spec["turban"]))
     if "beret" in spec["extra"]: gear.append(make_beret(eval_body, coll, spec["beret"]))
-    if "beard" in spec["extra"]: gear.append(make_face_hair(eval_body, coll, "beard"))
-    if "beard" in spec["extra"] or "moustache" in spec["extra"]: gear.append(make_face_hair(eval_body, coll, "moustache"))
+    beard = make_face_hair(eval_body, coll, "beard", card=True) if "beard" in spec["extra"] else None
+    mous = None
+    if "beard" in spec["extra"] or "moustache" in spec["extra"]:
+        mous = make_face_hair(eval_body, coll, "moustache", card=True)
     if "shemagh" in spec["extra"]: gear.append(make_shemagh(eval_body, coll, spec["shemagh"], rig))
     bpy.data.objects.remove(eval_body, do_unlink=True)
     if spec["vest"]:
         sc = suit.copy(); sc.data = suit.data.copy(); coll.objects.link(sc); sc.modifiers.clear()
         gear += make_vest(sc, coll, spec["vest"], rig, spec["pack"])
         bpy.data.objects.remove(sc, do_unlink=True)
-    for g in gear:
+    for g in gear + [c for c in (mous, beard) if c is not None]:
         g.parent = rig
         am = g.modifiers.new("Armature", "ARMATURE"); am.object = rig; am.show_viewport = False
     # ---- curl fingers, then bake armature (grip pose) + masks into every mesh
@@ -563,7 +646,60 @@ def build(spec):
     for o in allm:
         eval_to_mesh(o)
         o.parent = None; o.matrix_world = Matrix.Identity(4)
+    for cd in (mous, beard):
+        if cd is None: continue
+        cd.modifiers["Armature"].show_viewport = True; bpy.context.view_layer.update()
+        eval_to_mesh(cd); cd.parent = None; cd.matrix_world = Matrix.Identity(4)
+    # ---- v10: brow (posed) kept aside for painting (never rendered / exported)
+    if brow is not None:
+        for md in brow.modifiers:
+            if md.type == "ARMATURE": md.show_viewport = True
+        bpy.context.view_layer.update()
+        eval_to_mesh(brow); brow.parent = None; brow.matrix_world = Matrix.Identity(4); brow.hide_render = True
     bpy.data.objects.remove(basemesh, do_unlink=True)
+    # ---- v10: darken the scalp wherever hair cards cover it (no skin showing through card gaps)
+    hairo = [o for o in allm if spec["hair"] and spec["hair"] in o.name]
+    # v10: push hair / headgear vertices that sit in or on the skin out to +3.5 mm (no fringe z-fighting blotches)
+    try:
+        from mathutils.bvhtree import BVHTree
+        bvh_b = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
+        for o in allm:
+            if o is body or not any(k in o.name.lower() for k in (spec["hair"] or "#", "turban", "helmet", "beret", "fedora", "shemagh", "cap")):
+                continue
+            mw = o.matrix_world; inv = mw.inverted(); moved = 0
+            for v in o.data.vertices:
+                w = mw @ v.co
+                loc, nrm, fi, dist = bvh_b.find_nearest(w, 0.02)
+                if loc is None: continue
+                side = (w - loc).dot(nrm)
+                if side < 0.0035:
+                    v.co = inv @ (loc + nrm * 0.0035); moved += 1
+            print("  pushed out", o.name, moved)
+    except Exception as ex: print("  push-out failed", ex)
+    if hairo:
+        try: scalp_mask(body, hairo[0])
+        except Exception as ex: print("  scalp mask failed", ex)
+    # ---- high-poly copy for the normal-map bake
+    his = []
+    for o in allm:
+        h = o.copy(); h.data = o.data.copy(); coll.objects.link(h); h.modifiers.clear()
+        if o is body:
+            sd = h.modifiers.new("sd", "SUBSURF"); sd.levels = 1; sd.render_levels = 1
+            eval_to_mesh(h)
+        his.append(h)
+    bpy.ops.object.select_all(action="DESELECT")
+    for h in his: h.select_set(True)
+    bpy.context.view_layer.objects.active = his[0]
+    bpy.ops.object.join()
+    hi = his[0]; hi.name = "HI_" + spec["id"]
+    for p in hi.data.polygons: p.use_smooth = True
+    hi.hide_render = True
+    # protect the face during body decimation
+    pidx = {vg.index for vg in body.vertex_groups if vg.name in ("mixamorig:Head", "mixamorig:Neck") or "Hand" in vg.name or "ForeArm" in vg.name}
+    if pidx:
+        pg = body.vertex_groups.new(name="protect")
+        ids = [v.index for v in body.data.vertices if any(g.group in pidx and g.weight > 0.3 for g in v.groups)]
+        pg.add(ids, 1.0, "REPLACE")
     # ---- decimate per part
     for o in allm:
         n = o.name.lower()
@@ -571,7 +707,7 @@ def build(spec):
                else "eyes" if "low-poly" in n else "gloves" if "gloves" in n else "hair" if (spec["hair"] and spec["hair"] in n) else
                "vest" if n.startswith("vest") else n.split(".")[0])
         if n.startswith("pouch") or n.startswith("pack"): continue
-        decimate_to(o, BUDGET.get(cat, 1500), merge=0.05 if cat == "helmet" else 0.0)
+        decimate_to(o, BUDGET.get(cat, 1500), merge=0.05 if cat == "helmet" else 0.0, protect="protect" if o is body else None)
     # ---- join
     bpy.ops.object.select_all(action="DESELECT")
     for o in allm: o.select_set(True)
@@ -582,7 +718,202 @@ def build(spec):
     if ch.data.has_custom_normals:
         bpy.context.view_layer.objects.active = ch; bpy.ops.mesh.customdata_custom_splitnormals_clear()
     print("  joined tris", tri_count(ch), "verts", len(ch.data.vertices))
+    ch["hi"] = hi.name; ch["brow"] = brow.name if brow is not None else ""
+    ch["mous"] = mous.name if mous is not None else ""
+    ch["beard"] = beard.name if beard is not None else ""
+    ch["hb"] = [float(v) for v in hb_lo] + [float(v) for v in hb_hi]
+    ch["facehair"] = ("beard" if "beard" in spec["extra"] else "") + ("moustache" if ("moustache" in spec["extra"] or "beard" in spec["extra"]) else "")
     return ch, rig
+
+def scalp_mask(body, hair, col=(0.04, 0.032, 0.026)):
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    bvh = BVHTree.FromObject(hair, dg)
+    me = body.data
+    a = me.attributes.new("scalp", "FLOAT", "POINT")
+    vals = [0.0] * len(me.vertices); n = 0
+    for v in me.vertices:
+        fwd = v.normal.y < -0.45              # face / forehead: visible, only mask if hair sits right on it
+        hit = bvh.ray_cast(v.co + v.normal * 0.001, v.normal, 0.012 if fwd else 0.05)
+        if hit[0] is None and not fwd:
+            hit = bvh.find_nearest(v.co, 0.012)
+        if hit[0] is not None: vals[v.index] = 1.0; n += 1
+    a.data.foreach_set("value", vals)
+    for ms in body.material_slots:
+        nt, inp, src = base_color_link(ms.material)
+        if nt is None: continue
+        at = nt.nodes.new("ShaderNodeAttribute"); at.attribute_name = "scalp"
+        m = nt.nodes.new("ShaderNodeMixRGB"); m.blend_type = "MIX"
+        nt.links.new(at.outputs["Fac"], m.inputs["Fac"])
+        if src is not None: nt.links.new(src, m.inputs["Color1"])
+        else: m.inputs["Color1"].default_value = tuple(inp.default_value)
+        m.inputs["Color2"].default_value = col + (1,)
+        nt.links.new(m.outputs["Color"], inp)
+    print("  scalp verts under hair:", n)
+
+def scale_head_islands(ch, factor):
+    """Give head islands (face, hair, headgear) `factor` x texel density before packing."""
+    neck_z = None
+    for o in bpy.data.objects:
+        if o.type == "ARMATURE" and "mixamorig:Neck" in o.data.bones:
+            neck_z = o.data.bones["mixamorig:Neck"].head_local.z; break
+    if neck_z is None: return
+    bm = bmesh.new(); bm.from_mesh(ch.data); bm.faces.ensure_lookup_table()
+    uvl = bm.loops.layers.uv["atlas"]
+    par = list(range(len(bm.faces)))
+    def fd(a):
+        while par[a] != a: par[a] = par[par[a]]; a = par[a]
+        return a
+    for e in bm.edges:
+        lf = e.link_faces
+        if len(lf) != 2: continue
+        f1, f2 = lf
+        u1 = {l.vert.index: l[uvl].uv for l in f1.loops}; u2 = {l.vert.index: l[uvl].uv for l in f2.loops}
+        a0, a1 = e.verts[0].index, e.verts[1].index
+        if (u1[a0] - u2[a0]).length < 1e-5 and (u1[a1] - u2[a1]).length < 1e-5:
+            r1, r2 = fd(f1.index), fd(f2.index)
+            if r1 != r2: par[r1] = r2
+    groups = {}
+    for f in bm.faces: groups.setdefault(fd(f.index), []).append(f)
+    n = 0
+    for g in groups.values():
+        hz = sum(1 for f in g if f.calc_center_median().z > neck_z)
+        if hz * 2 > len(g):
+            n += 1
+            for f in g:
+                for l in f.loops: l[uvl].uv = l[uvl].uv * factor
+    bm.to_mesh(ch.data); bm.free()
+    print("  head islands scaled:", n)
+
+def paint_face_hair(ch, final, beard):
+    """Analytic moustache / beard painted on the head's own triangles (no cards, no seam holes)."""
+    hb = list(ch["hb"]); lo = np.array(hb[:3]); hi = np.array(hb[3:])
+    h = hi[2] - lo[2]; cy = (lo[1] + hi[1]) / 2; cx = (lo[0] + hi[0]) / 2
+    rng = np.random.default_rng(11)
+    def ss(e): e = np.clip(e, 0, 1); return e * e * (3 - 2 * e)
+    def shape(P):
+        x = P[..., 0] - cx; y = P[..., 1]; zr = (P[..., 2] - lo[2]) / h; ax = np.abs(x)
+        front = ss((cy + 0.03 - y) / 0.02)
+        u = ax / 0.036
+        zc = 0.300 - 0.034 * u * u; t = 0.025 * (1.0 - 0.5 * np.minimum(u, 1))
+        mous = ss((t - np.abs(zr - zc)) / 0.006) * ss((1.0 - u) / 0.12) * ss((lo[1] + 0.05 - y) / 0.01)
+        if not beard: return mous
+        # cheek line: diagonal from the moustache corner up to the ear; sideburn strip only near the ear
+        ub = 0.300 + 0.115 * np.clip((ax - 0.030) / 0.040, 0, 1)
+        ub = np.maximum(ub, 0.50 * ss((ax - 0.074) / 0.004))
+        top = ss((ub - zr) / 0.045)
+        bot = ss((zr + 0.03) / 0.05)
+        mouth = ((x / 0.024) ** 2 + ((zr - 0.262) / 0.019) ** 2)
+        mh = ss((mouth - 1.0) / 0.8)
+        bd = top * bot * front * mh
+        return np.maximum(bd, mous)
+    me = ch.data; me.calc_loop_triangles()
+    uvl = me.uv_layers["atlas"].data
+    V = np.array([v.co[:] for v in me.vertices])
+    H_, W_ = final.shape[:2]
+    col = np.array((0.032, 0.026, 0.021), np.float32)
+    zmin = lo[2] - 0.06; painted = 0
+    for lt in me.loop_triangles:
+        vi = list(lt.vertices); Pw = V[vi]
+        if Pw[:, 2].min() < zmin or Pw[:, 2].max() > lo[2] + 0.6 * h: continue
+        if np.abs(Pw[:, 0] - cx).max() > (hi[0] - lo[0]) * 0.65: continue
+        A = np.array([(uvl[li].uv[0] * W_, uvl[li].uv[1] * H_) for li in lt.loops])
+        x0, y0 = np.floor(A.min(0)).astype(int); x1, y1 = np.ceil(A.max(0)).astype(int)
+        if x1 - x0 > 120 or y1 - y0 > 120: continue
+        xs, ys = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        d = (A[1, 1] - A[2, 1]) * (A[0, 0] - A[2, 0]) + (A[2, 0] - A[1, 0]) * (A[0, 1] - A[2, 1])
+        if abs(d) < 1e-9: continue
+        l0 = ((A[1, 1] - A[2, 1]) * (xs - A[2, 0]) + (A[2, 0] - A[1, 0]) * (ys - A[2, 1])) / d
+        l1 = ((A[2, 1] - A[0, 1]) * (xs - A[2, 0]) + (A[0, 0] - A[2, 0]) * (ys - A[2, 1])) / d
+        l2 = 1 - l0 - l1
+        m = (l0 >= -0.02) & (l1 >= -0.02) & (l2 >= -0.02)
+        if not m.any(): continue
+        P = l0[..., None] * Pw[0] + l1[..., None] * Pw[1] + l2[..., None] * Pw[2]
+        # natural lip tint (MakeHuman lips read as a pale slab once the beard frames them)
+        if beard:
+            xm = P[..., 0] - cx; zm = (P[..., 2] - lo[2]) / h
+            lip = ss(1.0 - ((xm / 0.021) ** 2 + ((zm - 0.262) / 0.013) ** 2)) * ss((cy + 0.03 - P[..., 1]) / 0.02) * m * 0.35
+            if lip.max() > 0.01:
+                pxl = np.clip(xs.astype(int), 0, W_ - 1); pyl = np.clip(ys.astype(int), 0, H_ - 1)
+                for c, lc in enumerate((0.42, 0.20, 0.18)):
+                    final[pyl, pxl, c] = final[pyl, pxl, c] * (1 - lip) + lc * lip
+        sh = shape(P); r_ = rng.random(m.shape)
+        # stippled falloff: dense core, sparse individual hairs at the edges (no hard cut-out border)
+        al = np.clip((sh - 0.45 * r_) / 0.55, 0, 1) * m * 0.93
+        if al.max() <= 0.01: continue
+        px = np.clip(xs.astype(int), 0, W_ - 1); py = np.clip(ys.astype(int), 0, H_ - 1)
+        for c in range(3):
+            final[py, px, c] = final[py, px, c] * (1 - al) + col[c] * al
+        painted += int((al > 0.3).sum())
+    print("  face hair painted px:", painted)
+
+def paint_brows(ch, brow, final, shape=None, col=(0.035, 0.027, 0.022), strength=0.88):
+    """Project the MPFB eyebrow card onto the baked atlas (no alpha geometry at runtime)."""
+    from mathutils.bvhtree import BVHTree
+    from mathutils.geometry import barycentric_transform, intersect_point_tri
+    img = None
+    for ms in brow.material_slots:
+        if ms.material and ms.material.use_nodes:
+            for nd in ms.material.node_tree.nodes:
+                if nd.type == "TEX_IMAGE" and nd.image is not None and nd.image.size[0] > 0: img = nd.image; break
+        if img: break
+    if img is None and shape is None: print("  no brow texture"); return
+    if img is not None:
+        bw, bh = img.size
+        B = np.array(img.pixels[:], np.float32).reshape(bh, bw, 4)
+    rng = np.random.default_rng(7)
+    bm = bmesh.new(); bm.from_mesh(ch.data); bm.faces.ensure_lookup_table(); bm.verts.ensure_lookup_table()
+    uvl = bm.loops.layers.uv["atlas"]
+    bvh = BVHTree.FromBMesh(bm)
+    H_, W_ = final.shape[:2]
+    def atlas_uv(co):
+        loc, nrm, fi, dist = bvh.find_nearest(co)
+        if fi is None: return None
+        f = bm.faces[fi]; ls = list(f.loops)
+        for k in range(1, len(ls) - 1):
+            a, b, c = ls[0], ls[k], ls[k + 1]
+            if intersect_point_tri(loc, a.vert.co, b.vert.co, c.vert.co) or k == len(ls) - 2:
+                uv = barycentric_transform(loc, a.vert.co, b.vert.co, c.vert.co,
+                                           a[uvl].uv.to_3d(), b[uvl].uv.to_3d(), c[uvl].uv.to_3d())
+                return (uv.x, uv.y)
+        return None
+    me = brow.data; me.calc_loop_triangles()
+    buv = me.uv_layers.active.data if me.uv_layers.active is not None else None
+    col = np.array(col, np.float32)
+    painted = 0
+    for lt in me.loop_triangles:
+        A = []; T = []; Pw = []
+        for li in lt.loops:
+            co = me.vertices[me.loops[li].vertex_index].co
+            r = atlas_uv(co)
+            if r is None: break
+            A.append((r[0] * W_, r[1] * H_)); T.append(tuple(buv[li].uv) if buv is not None else (0.0, 0.0)); Pw.append(tuple(co))
+        if len(A) < 3: continue
+        A = np.array(A); T = np.array(T)
+        x0, y0 = np.floor(A.min(0)).astype(int); x1, y1 = np.ceil(A.max(0)).astype(int)
+        if x1 - x0 > 80 or y1 - y0 > 80: continue           # seam-crossing triangle: skip
+        xs, ys = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        d = (A[1, 1] - A[2, 1]) * (A[0, 0] - A[2, 0]) + (A[2, 0] - A[1, 0]) * (A[0, 1] - A[2, 1])
+        if abs(d) < 1e-9: continue
+        l0 = ((A[1, 1] - A[2, 1]) * (xs - A[2, 0]) + (A[2, 0] - A[1, 0]) * (ys - A[2, 1])) / d
+        l1 = ((A[2, 1] - A[0, 1]) * (xs - A[2, 0]) + (A[0, 0] - A[2, 0]) * (ys - A[2, 1])) / d
+        l2 = 1 - l0 - l1
+        m = (l0 >= -0.01) & (l1 >= -0.01) & (l2 >= -0.01)
+        if not m.any(): continue
+        if shape is None:
+            tu = l0 * T[0, 0] + l1 * T[1, 0] + l2 * T[2, 0]; tv = l0 * T[0, 1] + l1 * T[1, 1] + l2 * T[2, 1]
+            bx = np.clip((tu % 1.0) * bw, 0, bw - 1).astype(int); by = np.clip((tv % 1.0) * bh, 0, bh - 1).astype(int)
+            al = B[by, bx, 3] * m * strength
+        else:
+            Pw_ = np.array(Pw)
+            px_ = l0 * Pw_[0, 0] + l1 * Pw_[1, 0] + l2 * Pw_[2, 0]; pz_ = l0 * Pw_[0, 2] + l1 * Pw_[1, 2] + l2 * Pw_[2, 2]
+            al = shape(px_, pz_) * m * strength * (0.7 + 0.3 * rng.random(m.shape))
+        px = np.clip(xs.astype(int), 0, W_ - 1); py = np.clip(ys.astype(int), 0, H_ - 1)
+        for c in range(3):
+            final[py, px, c] = final[py, px, c] * (1 - al) + col[c] * al
+        painted += int(m.sum())
+    bm.free()
+    print("  brows painted px:", painted)
 
 def atlas_and_bake(ch, cid):
     me = ch.data
@@ -596,6 +927,9 @@ def atlas_and_bake(ch, cid):
     bpy.context.scene.tool_settings.use_uv_select_sync = True
     bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.average_islands_scale()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    scale_head_islands(ch, 2.2)
+    bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.pack_islands(rotate=True, margin=0.004)
     bpy.ops.object.mode_set(mode="OBJECT")
     sc = bpy.context.scene; sc.render.engine = "CYCLES"; sc.cycles.device = "CPU"
@@ -615,11 +949,40 @@ def atlas_and_bake(ch, cid):
     bpy.ops.object.select_all(action="DESELECT"); ch.select_set(True)
     set_targets(imgs["col"]); sc.cycles.samples = 4
     bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, margin=12, margin_type="EXTEND", use_clear=True)
-    set_targets(imgs["ao"]); sc.cycles.samples = 64
+    set_targets(imgs["ao"]); sc.cycles.samples = 40
     bpy.ops.object.bake(type="AO", margin=12, margin_type="EXTEND", use_clear=True)
+    # ---- v10 tangent-space normal map from the subdivided high-poly (muscle + face definition)
+    hi = bpy.data.objects.get(ch.get("hi", ""))
+    if hi is not None:
+        nimg = bpy.data.images.new("%s_nrm" % cid, ATLAS, ATLAS, alpha=False)
+        nimg.colorspace_settings.name = "Non-Color"
+        set_targets(nimg); sc.cycles.samples = 1; hi.hide_render = False
+        bpy.ops.object.select_all(action="DESELECT"); hi.select_set(True); ch.select_set(True)
+        bpy.context.view_layer.objects.active = ch
+        try:
+            bpy.ops.object.bake(type="NORMAL", normal_space="TANGENT", use_selected_to_active=True, cage_extrusion=0.012,
+                                max_ray_distance=0.035, margin=12, margin_type="EXTEND", use_clear=True)
+            nimg.filepath_raw = os.path.join(OUT, cid + "_nrm.png"); nimg.file_format = "PNG"; nimg.save()
+            print("  baked normal map")
+        except Exception as ex:
+            print("  normal bake failed", ex)
+        bpy.data.objects.remove(hi, do_unlink=True)
+        bpy.ops.object.select_all(action="DESELECT"); ch.select_set(True)
     col = np.array(imgs["col"].pixels[:], np.float32).reshape(ATLAS, ATLAS, 4)
     ao = np.array(imgs["ao"].pixels[:], np.float32).reshape(ATLAS, ATLAS, 4)
     final = col.copy(); final[..., :3] = col[..., :3] * (0.42 + 0.58 * ao[..., :3])
+    brow = bpy.data.objects.get(ch.get("brow", ""))
+    if brow is not None:
+        try: paint_brows(ch, brow, final)
+        except Exception as ex: print("  brow paint failed", ex)
+        bpy.data.objects.remove(brow, do_unlink=True)
+    for nm in ("mous", "beard"):
+        o = bpy.data.objects.get(ch.get(nm, ""))
+        if o is not None: bpy.data.objects.remove(o, do_unlink=True)
+    fh = ch.get("facehair", "")
+    if fh:
+        try: paint_face_hair(ch, final, "beard" in fh)
+        except Exception as ex: print("  face hair paint failed", ex)
     out = bpy.data.images.new(cid + "_atlas", ATLAS, ATLAS, alpha=False)
     out.pixels = final.ravel()
     out.filepath_raw = os.path.join(OUT, cid + "_atlas.png"); out.file_format = "PNG"; out.save()

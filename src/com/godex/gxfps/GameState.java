@@ -42,10 +42,17 @@ public class GameState {
     public static final float[] RELOAD_DUR = {0.85f, 1.25f, 1.05f, 1.15f, 1.45f};
     public static final float[] SCOPE_FOV  = {50f,   52f,   46f,   36f,   17f}; // 17 deg = 4x Sniper!
 
-    public int playerHuman = 0;       // v9: player's MPFB character (0..5)
+    public int playerHuman = 0;       // v10: selected hero (Heroes.*), persisted as "hero"
+    public int ownedHeroes = Heroes.freeMask();
+    public int heroPreview = -1;      // v10: hero shown in the lobby while browsing the HEROES screen
+    public int[] botPool = {1, 3, 5, 7, 9, 12, 17};   // v10: heroes the bots of this match wear (renderer loads only these)
+    public float skillCd = 0f, skillT = 0f, skillFlash = 0f, scanT = 0f, decoyT = 0f, decoyX, decoyY, decoyZ;
+    private float skillRegenAcc = 0f;
     public static class Enemy {
         public float overT, stuckT, detourT, detourA;   // v9 anti-stuck state
         public int human = -1;         // v9: which Blender/MPFB human model (assigned lazily by the renderer)
+        public Enemy tgBot;            // v10: bots fight other bots (current bot target)
+        public float tgScan, stunT, botSkillCd = 8f, botIronT;   // v10: target rescan, BIJLI stun, bot hero skill
         public float aiAcc;            // v7: accumulated dt for throttled far AI
         public int type;              // 0=Rusher(MP40), 1=Striker(SCAR), 2=Breacher(M1887), 3=Elite(SCAR/AWM)
         public int weaponType;        // 1..4 real 3D firearm held in both hands!
@@ -174,6 +181,7 @@ public class GameState {
     // QA hook (adb intent extras qa_x / qa_z / qa_rak): ground drop at a spot, early Rakshas near the player
     public static float qaX = -1f, qaZ = -1f, qaYaw = 0f;
     public static boolean qaRak = false;
+    public static int qaVeh = -1;          // v10 QA: seat the player in this vehicle type + park a showroom row
     public static int qaSpeed = 1;      // QA only: extra simulation steps per frame (fast-forward a match)
     public int coins = 0, fragCount = 0, smokeCount = 0, grenadeMode = 0;
     public int coinsEarnedTotal = 0;
@@ -362,6 +370,9 @@ public class GameState {
         this.gold = prefs.getInt("gold", 1000);
         this.chuteSkin = prefs.getInt("chute_skin", 0);
         this.ownedSkins = prefs.getInt("owned_skins", 1) | 1;
+        this.ownedHeroes = prefs.getInt("owned_heroes", 0) | Heroes.freeMask();
+        this.playerHuman = Math.max(0, Math.min(Heroes.COUNT - 1, prefs.getInt("hero", 0)));
+        if ((ownedHeroes & (1 << playerHuman)) == 0) playerHuman = 0;
         this.sensCam = prefs.getFloat("sens_cam", 1f);
         this.sensAds = prefs.getFloat("sens_ads", 1f);
         this.graphicsQuality = prefs.getInt("gfx", 1);
@@ -470,6 +481,7 @@ public class GameState {
         posZ = map.playerZ;
         velX = velY = velZ = 0f;
         onGround = true;
+        zipLine = -1; zipNear = -1;
         yaw = map.playerYaw;
         pitch = -0.03f;
 
@@ -545,6 +557,8 @@ public class GameState {
         tracers.clear();
         particles.clear();
         grenades.clear(); smokes.clear(); stashes.clear(); kiosks.clear(); blasts.clear();
+        airstrikes.clear(); skillCd = 8f; skillT = 0f; scanT = 0f; decoyT = 0f; leapNoFall = false;
+        rollBotPool();
         rakshas = null; nearStash = null; nearKiosk = null; shopOpen = false;
         foodStalls.clear(); nearStall = null; buffType = BUFF_NONE; buffTimer = 0f; buffFlash = 0f; regenAcc = 0f; foodsEaten = 0; lastFood = "";
         coins = 0; coinsEarnedTotal = 0; fragCount = 0; smokeCount = 0; grenadeMode = 0; lastGoldAward = 0;
@@ -672,6 +686,7 @@ public class GameState {
 
     public synchronized void jump() {
         if (screen != SCREEN_PLAYING || drivingVehicle != null) return;
+        if (zipLine >= 0) { zipDrop(); return; }               // v10: JUMP = let go of the zipline
         if (br != null && airPhase == AIR_PLANE) { br.jump(); return; }
         if (br != null && airPhase == AIR_FREEFALL) { br.openChute(); return; }
         if (airPhase != AIR_NONE) return;
@@ -938,7 +953,10 @@ public class GameState {
         scopeBlend += (scTarget - scopeBlend) * Math.min(1f, dt * 13f);
 
         // Update player OR driving vehicle!
-        if (drivingVehicle != null) {
+        if (zipLine >= 0) {
+            updateZipline(dt);
+            if (fireHeld) tryFirePlayerWeapon();
+        } else if (drivingVehicle != null) {
             updateDrivingVehicle(dt);
         } else if (airPhase == AIR_NONE) {
             updatePlayerOnFoot(dt);
@@ -964,12 +982,124 @@ public class GameState {
             }
         }
 
+        // v10: nearest zipline tower for the contextual ZIPLINE button
+        zipNear = -1;
+        if (zipLine < 0 && drivingVehicle == null && airPhase == AIR_NONE && hp > 0 && map != null && !map.ziplines.isEmpty()) {
+            for (int i = 0; i < map.ziplines.size() && zipNear < 0; i++) {
+                float[] z = map.ziplines.get(i);
+                for (int e = 0; e < 2; e++) {
+                    float tx = z[8 + e * 3], ty = z[9 + e * 3], tz = z[10 + e * 3];
+                    float ax = e == 0 ? z[0] : z[3], az = e == 0 ? z[2] : z[5];
+                    // stand by the tower or right under the pulley
+                    float d1 = (posX - tx) * (posX - tx) + (posZ - tz) * (posZ - tz);
+                    float d2 = (posX - ax) * (posX - ax) + (posZ - az) * (posZ - az);
+                    if ((d1 < 5.2f * 5.2f || d2 < 3.2f * 3.2f) && Math.abs(posY - ty) < 3.5f) { zipNear = i * 2 + e; break; }
+                }
+            }
+        }
+
         updateGlooWalls(dt);
         updatePickups(dt);
         updateV7(dt);
+        updateSkills(dt);
         updateModeAndSpawning(dt);
         updateEnemies(dt);
         updateTracersAndParticles(dt);
+    }
+
+    // ---------------------------------------------------------------- v10 ZIPLINES
+    public int zipLine = -1, zipNear = -1;          // riding line index / nearest tower (line*2 + end)
+    public float zipT, zipDir, zipSpeed, zipHoist, zipStartY, zipFallGrace;
+    private final float[] zipTmp = new float[3];
+
+    /** Destination city of the tower the player stands at (for the HUD button). */
+    public String zipDestination() {
+        if (zipNear < 0 || map == null || zipNear / 2 >= map.zipNames.size()) return "";
+        String[] n = map.zipNames.get(zipNear / 2).split("\\|");
+        return n.length < 2 ? "" : n[(zipNear & 1) == 0 ? 1 : 0];
+    }
+    public String zipRidingTo() {
+        if (zipLine < 0 || map == null || zipLine >= map.zipNames.size()) return "";
+        String[] n = map.zipNames.get(zipLine).split("\\|");
+        return n.length < 2 ? "" : n[zipDir > 0f ? 1 : 0];
+    }
+
+    public synchronized void useZipline() {
+        if (zipNear < 0 || zipLine >= 0 || drivingVehicle != null || airPhase != AIR_NONE || map == null) return;
+        zipLine = zipNear / 2;
+        boolean fromA = (zipNear & 1) == 0;
+        zipT = fromA ? 0f : 1f; zipDir = fromA ? 1f : -1f;
+        zipSpeed = 4f; zipHoist = 0f; zipStartY = posY;
+        crouching = false; proning = false; scoped = false; reloading = false;
+        velX = velY = velZ = 0f; onGround = false;
+        if (sound != null) sound.playJump();
+        showBanner("ZIPLINE TO " + zipRidingTo() + "  -  JUMP TO DROP");
+    }
+
+    private void zipDrop() {
+        float[] z = map.ziplines.get(zipLine);
+        float dx = (z[3] - z[0]) / z[7], dz = (z[5] - z[2]) / z[7];
+        velX = dx * zipDir * zipSpeed * 0.55f; velZ = dz * zipDir * zipSpeed * 0.55f; velY = 0f;
+        zipLine = -1; onGround = false;
+        // a drop from the cable is a controlled fall: ~6 m of grace (a 10 m drop is safe, very high drops still hurt)
+        fallPeakY = posY; zipFallGrace = 6f;
+    }
+
+    private void updateZipline(float dt) {
+        if (map == null || zipLine >= map.ziplines.size() || hp <= 0f) { zipLine = -1; return; }
+        float[] z = map.ziplines.get(zipLine);
+        float L = z[7];
+        if (zipHoist > 1f) {                        // lowering at the destination tower (0.7 s)
+            zipHoist = Math.min(2f, zipHoist + dt * 1.45f);
+            float k = (zipHoist - 1f); k = k * k * (3f - 2f * k);
+            float gy = Math.max(groundY(posX, posZ), computeSupportY(posX, zipStartY, posZ, true));
+            posY = zipStartY + (gy - zipStartY) * k;
+            velX = velY = velZ = 0f; fallPeakY = posY;
+            if (zipHoist >= 2f) {
+                String dest = zipRidingTo();
+                zipLine = -1; posY = gy; onGround = true; zipFallGrace = 40f;
+                showBanner("WELCOME TO " + dest);
+            }
+            return;
+        }
+        if (zipHoist < 1f) {                        // step under the pulley (outside the lattice), then winched up
+            zipHoist = Math.min(1f, zipHoist + dt * 1.1f);
+            BigMap.zipPoint(z, zipT, zipTmp);
+            if (zipHoist < 0.3f) {
+                float kk = Math.min(1f, dt * 12f);
+                posX += (zipTmp[0] - posX) * kk; posZ += (zipTmp[2] - posZ) * kk;
+            } else {
+                posX = zipTmp[0]; posZ = zipTmp[2];
+                float k = (zipHoist - 0.3f) / 0.7f; k = k * k * (3f - 2f * k);
+                posY = zipStartY + (zipTmp[1] - BigMap.ZIP_HANG - zipStartY) * k;
+            }
+        } else {
+            // slope-driven: gravity along the cable + a minimum trolley speed; brakes near the far tower
+            BigMap.zipPoint(z, Math.max(0f, Math.min(1f, zipT + zipDir * 0.01f)), zipTmp);
+            float y1 = zipTmp[1];
+            BigMap.zipPoint(z, zipT, zipTmp);
+            float slope = (zipTmp[1] - y1) / (0.01f * L);           // + when going downhill
+            float remain = (zipDir > 0f ? 1f - zipT : zipT) * L;
+            float target = remain < 22f ? Math.max(4f, remain * 0.9f) : 26f;
+            zipSpeed += (9.8f * slope * 1.4f + 6f) * dt;
+            zipSpeed = Math.max(6f, Math.min(zipSpeed, target));
+            zipT += zipDir * zipSpeed * dt / L;
+            if (zipT <= 0f || zipT >= 1f) {         // arrived: the trolley lowers the rider to the ground
+                zipT = Math.max(0f, Math.min(1f, zipT));
+                BigMap.zipPoint(z, zipT, zipTmp);
+                posX = zipTmp[0]; posZ = zipTmp[2];
+                zipStartY = posY;
+                zipHoist = 1.001f;
+                return;
+            }
+            BigMap.zipPoint(z, zipT, zipTmp);
+            posX = zipTmp[0]; posZ = zipTmp[2]; posY = zipTmp[1] - BigMap.ZIP_HANG;
+        }
+        velX = velY = velZ = 0f; onGround = false;
+        fallPeakY = posY;
+        float dx = (z[3] - z[0]) * zipDir, dz = (z[5] - z[2]) * zipDir;
+        bodyYaw = (float) Math.atan2(dx, dz);
+        playerSpeedBlend = 0f; isSprinting = false;
     }
 
     public float getPlayerEyeY() {
@@ -1028,7 +1158,7 @@ public class GameState {
             slopeFactor = clamp(1f - grade * 0.55f, 0.62f, 1.08f);
         }
         topSpeed *= slopeFactor;
-        if (!swimming) topSpeed *= buffSpeedMul();          // v8: food buff (vada pav power!)
+        if (!swimming) topSpeed *= buffSpeedMul() * skillSpeedMul();          // v8: food buff (vada pav power!)
 
         float fx = (float) Math.sin(yaw), fz = (float) Math.cos(yaw);
         // camera looks along +Z at yaw 0 -> screen-right is -X (v7 fix: strafe was mirrored)
@@ -1210,11 +1340,13 @@ public class GameState {
 
     /** Landing: fall damage beyond ~6 m like BGMI, camera dip + dust. */
     private void onLanded(float fallH) {
+        fallH -= zipFallGrace; zipFallGrace = 0f;           // v10: zipline drop / arrival is a controlled descent
         if (fallH > 1.2f) {
             screenShake = Math.max(screenShake, Math.min(0.5f, fallH * 0.05f));
             if (sound != null) sound.playLand();
         }
-        if (fallH > 6.5f && airPhase == AIR_NONE && !(buffTimer > 0f && buffType == BUFF_JUMP && fallH < 16f)) {
+        boolean leap = leapNoFall; leapNoFall = false;
+        if (fallH > 6.5f && airPhase == AIR_NONE && !leap && !(buffTimer > 0f && buffType == BUFF_JUMP && fallH < 16f)) {
             int dmg = (int) ((fallH - 6.5f) * 9f);
             if (dmg > 0) applyEnvironmentDamage(dmg, "FALL");
         }
@@ -1808,7 +1940,7 @@ public class GameState {
         }
 
         magAmmo[w]--;
-        fireTimer = FIRE_CD[w];
+        fireTimer = FIRE_CD[w] * (skillOn(Heroes.SK_RAPID) ? 0.62f : 1f);
         muzzleTimer = 0.065f;
         weaponRecoil = (w == W_AWM) ? 1.0f : (w == W_SHOTGUN ? 0.85f : 0.42f);
         screenShake = Math.min(0.45f, screenShake + (w == W_AWM ? 0.22f : (w == W_SHOTGUN ? 0.16f : 0.05f)));
@@ -1816,7 +1948,7 @@ public class GameState {
         lastShotTimer = 0f;
 
         int pellets = (w == W_SHOTGUN) ? 8 : 1;
-        float spread = (scoped ? SPREAD_ADS[w] : SPREAD_HIP[w]) * (1f - crouchBlend * 0.32f);
+        float spread = (scoped ? SPREAD_ADS[w] : SPREAD_HIP[w]) * (1f - crouchBlend * 0.32f) * (skillOn(Heroes.SK_HITMAN) ? 0.05f : 1f);
         float baseDmg = BASE_DMG[w];
 
         boolean anyHit = false;
@@ -1891,7 +2023,9 @@ public class GameState {
             if (bestE != null) {
                 anyHit = true;
                 if (bestHead) anyHead = true;
-                float dmg = bestHead ? baseDmg * 2.15f : baseDmg;
+                float dmg = (bestHead ? baseDmg * 2.15f : baseDmg) * skillDmgOut(bestHead);
+                if (bestE.botIronT > 0f) dmg *= 0.6f;
+                if (skillOn(Heroes.SK_LIFESTEAL) && bestE.alive) hp = Math.min(maxHp, hp + Math.max(1, Math.round(Math.min(dmg, bestE.hp) * 0.3f)));
                 damageEnemy(bestE, dmg, bestHead, WEAPON_NAMES[w]);
                 spawnBurst(endX, endY, endZ, bestHead ? 10 : 5,
                         bestHead ? 1.0f : 0.95f, bestHead ? 0.25f : 0.18f, 0.16f);
@@ -2163,8 +2297,31 @@ public class GameState {
             // ---- target = nearest hostile human (me, or a LAN player when hosting)
             float tgX = posX, tgY = posY, tgZ = posZ, tgEye = getPlayerEyeY();
             int tgAir = airPhase, tgPeer = -1;
-            boolean meHostile = !lanMatch || e.team != lan.myTeam;
+            boolean meHostile = (!lanMatch || e.team != lan.myTeam) && !skillOn(Heroes.SK_GHOST);
             float bestD = meHostile && hp > 0 ? (posX - e.x) * (posX - e.x) + (posZ - e.z) * (posZ - e.z) : 1e12f;
+            boolean bigMapAi = map.terrain != null;
+            // v10: stunned by BIJLI -> frozen, no fire
+            if (e.stunT > 0f) { e.stunT -= dt; e.vx *= 0.8f; e.vz *= 0.8f; e.speedBlend *= 0.9f; continue; }
+            botSkill(e, dt);
+            Enemy tgBot = null; boolean tgDecoy = false;
+            if (e.airPhase == AIR_NONE && !e.dummy) {
+                e.tgScan += dt * 1.6f;            // rescan ~every 0.6 s
+                botPickBotTarget(e, bigMapAi);
+                if (e.tgBot != null) {
+                    Enemy o = e.tgBot;
+                    float d2 = (o.x - e.x) * (o.x - e.x) + (o.z - e.z) * (o.z - e.z);
+                    // prefer a bot unless the player is clearly closer (or just hurt us)
+                    boolean playerHurtMe = e.hurtFlash > 0f && lastShotTimer < 0.5f;
+                    if (d2 < bestD * 0.85f && !playerHurtMe) {
+                        bestD = d2; tgX = o.x; tgY = o.y; tgZ = o.z; tgEye = o.visualY + 1.56f - o.crouchBlend * 0.4f;
+                        tgAir = AIR_NONE; tgPeer = -2; tgBot = o;
+                    }
+                }
+                if (decoyT > 0f) {
+                    float d2 = (decoyX - e.x) * (decoyX - e.x) + (decoyZ - e.z) * (decoyZ - e.z);
+                    if (d2 < 50f * 50f) { tgX = decoyX; tgY = decoyY; tgZ = decoyZ; tgEye = decoyY + 1.5f; tgAir = AIR_NONE; tgPeer = -3; tgBot = null; tgDecoy = true; bestD = d2; }
+                }
+            }
             if (lanMatch && lan.isHost) {
                 for (int q = 0; q < lan.peers.size(); q++) {
                     LanSession.Peer pr = lan.peers.get(q);
@@ -2194,6 +2351,7 @@ public class GameState {
                     tgX, tgEye - 0.12f, tgZ);
             if (!bigMap) e.engaged = true;
             else if (los && (dist3D < 70f || e.hurtFlash > 0f || lastShotTimer < 1.5f)) e.engaged = true;
+            else if (los && tgBot != null) e.engaged = true;
             else if (e.lastSeen > 14f) e.engaged = false;
 
             e.strafeTimer -= dt;
@@ -2350,6 +2508,11 @@ public class GameState {
                     hitGloo[0].hp -= 18f;
                     hitGloo[0].hitFlash = 0.14f;
                     tr.x1 = e.x + rdx * hitT; tr.y1 = e.visualY + 1.38f + rdy * hitT; tr.z1 = e.z + rdz * hitT;
+                } else if (tgBot != null || tgDecoy) {
+                    tr.x1 = tgX + (rng.nextFloat() - 0.5f) * 0.45f;
+                    tr.y1 = tgEye - 0.25f + (rng.nextFloat() - 0.5f) * 0.35f;
+                    tr.z1 = tgZ + (rng.nextFloat() - 0.5f) * 0.45f;
+                    if (tgBot != null) botShootsBot(e, tgBot, dist3D);
                 } else {
                     tr.x1 = tgX + (rng.nextFloat() - 0.5f) * 0.45f;
                     tr.y1 = tgEye - 0.25f + (rng.nextFloat() - 0.5f) * 0.35f;
@@ -2396,6 +2559,8 @@ public class GameState {
             if (vestHp <= 0f) vestLevel = 0;
         }
         if (buffTimer > 0f && buffType == BUFF_SHIELD) mult *= 0.65f;      // v8: food buff
+        if (skillOn(Heroes.SK_IRON)) mult *= 0.5f;                          // v10 hero skills
+        else if (skillOn(Heroes.SK_LANGAR)) mult *= 0.8f;
         int finalDmg = Math.max(2, Math.round(rawDmg * mult));
         hp -= finalDmg;
         hurtFlashTimer = 0.28f;
@@ -2763,6 +2928,215 @@ public class GameState {
         if (sound != null) sound.playCoin();
         if (reason != null) showBanner(reason + "  +" + n + " COINS");
         else if (dmgPopups.size() < 24) dmgPopups.add(new float[]{posX, posY + 2.2f, posZ, n, 1.1f, 2f});
+    }
+
+    // ================================================================ v10 HEROES & SKILLS
+    public boolean ownsHero(int h) { return (ownedHeroes & (1 << h)) != 0; }
+
+    /** Buy (if needed) and select a hero. Returns 1 = selected, 2 = bought+selected, -1 = not enough gold. */
+    public synchronized int buyOrSelectHero(int h) {
+        if (h < 0 || h >= Heroes.COUNT) return 0;
+        int r = 1;
+        if (!ownsHero(h)) {
+            if (gold < Heroes.COST[h]) return -1;
+            gold -= Heroes.COST[h];
+            ownedHeroes |= 1 << h;
+            r = 2;
+        }
+        playerHuman = h;
+        prefs.edit().putInt("gold", gold).putInt("owned_heroes", ownedHeroes).putInt("hero", h).apply();
+        return r;
+    }
+
+    public int skillKind() { return Heroes.SK[playerHuman]; }
+    public boolean skillOn(int kind) { return skillT > 0f && Heroes.SK[playerHuman] == kind; }
+    public boolean skillReady() { return skillCd <= 0f; }
+
+    /** Pick 7 distinct bot heroes (not the player's) for this match. */
+    private void rollBotPool() {
+        int n = 0; int[] pool = new int[7];
+        while (n < 7) {
+            int h = rng.nextInt(Heroes.COUNT);
+            if (h == playerHuman) continue;
+            boolean dup = false;
+            for (int k = 0; k < n; k++) if (pool[k] == h) dup = true;
+            if (!dup) pool[n++] = h;
+        }
+        botPool = pool;
+    }
+
+    public synchronized void useSkill() {
+        if (screen != SCREEN_PLAYING || hp <= 0 || airPhase != AIR_NONE) return;
+        if (skillCd > 0f) { showBanner(Heroes.SKILL[playerHuman] + " READY IN " + (int) Math.ceil(skillCd) + "s"); return; }
+        int h = playerHuman, k = Heroes.SK[h];
+        float fx = (float) Math.sin(yaw), fz = (float) Math.cos(yaw);
+        switch (k) {
+            case Heroes.SK_HEAL: hp = Math.min(maxHp, hp + 40); break;
+            case Heroes.SK_FORT:
+                for (int i = -1; i <= 1; i++) spawnSkillWall(posX + fx * 2.7f + fz * i * 2.1f, posZ + fz * 2.7f - fx * i * 2.1f, yaw + (float) Math.PI);
+                break;
+            case Heroes.SK_RING:
+                for (int i = 0; i < 4; i++) {
+                    float a = yaw + i * 1.5708f;
+                    spawnSkillWall(posX + (float) Math.sin(a) * 2.6f, posZ + (float) Math.cos(a) * 2.6f, a + (float) Math.PI);
+                }
+                break;
+            case Heroes.SK_REPAIR:
+                helmetLevel = Math.min(3, helmetLevel + 1); vestLevel = Math.min(3, vestLevel + 1);
+                helmetHp = 100f; vestHp = 100f; hp = Math.min(maxHp, hp + 25);
+                break;
+            case Heroes.SK_RAPID:
+                magAmmo[currentWeapon] = MAG_SIZE[currentWeapon]; reloading = false; break;
+            case Heroes.SK_SMOKE: {
+                SmokeCloud c = new SmokeCloud();
+                c.x = posX; c.y = posY; c.z = posZ; c.radius = 7f; c.maxLife = 12f; c.life = c.maxLife;
+                smokes.add(c);
+                if (sound != null) sound.playSmoke(0f);
+                break;
+            }
+            case Heroes.SK_AIRSTRIKE: {
+                float cp = (float) Math.cos(pitch), d = 60f;
+                float dirX = fx * cp, dirY = (float) Math.sin(pitch), dirZ = fz * cp;
+                float t = raycastWorld3D(posX, getPlayerEyeY(), posZ, dirX, dirY, dirZ, d, null);
+                float tx = posX + dirX * Math.min(t, d), tz = posZ + dirZ * Math.min(t, d);
+                for (int i = 0; i < 3; i++) {
+                    float ox = (rng.nextFloat() - 0.5f) * 7f, oz = (rng.nextFloat() - 0.5f) * 7f;
+                    airstrikes.add(new float[]{tx + ox, tz + oz, 1.0f + i * 0.55f});
+                }
+                showBanner("BRAHMASTRA INCOMING!");
+                break;
+            }
+            case Heroes.SK_LEAP:
+                if (onGround || coyoteTimer > 0f) { velY = 15f; onGround = false; coyoteTimer = 0f; crouching = false; proning = false; }
+                leapNoFall = true;
+                break;
+            case Heroes.SK_EMP:
+                for (int i = 0; i < enemies.size(); i++) {
+                    Enemy e = enemies.get(i);
+                    if (!e.alive || e.friendly) continue;
+                    float dx = e.x - posX, dz = e.z - posZ;
+                    if (dx * dx + dz * dz < 18f * 18f) { e.stunT = 3f; e.hurtFlash = 0.3f; spawnBurst(e.x, e.visualY + 1.6f, e.z, 8, 0.5f, 0.7f, 1f); }
+                }
+                break;
+            case Heroes.SK_DECOY:
+                decoyX = posX + fx * 6f; decoyZ = posZ + fz * 6f; decoyY = computeSupportY(decoyX, posY + 1f, decoyZ, false); decoyT = Heroes.DUR[h];
+                break;
+            case Heroes.SK_SCAN: scanT = Heroes.DUR[h]; break;
+        }
+        skillT = Heroes.DUR[h];
+        skillCd = Heroes.CD[h];
+        skillFlash = 1f;
+        if (sound != null) sound.uiConfirm();
+        spawnBurst(posX, posY + 1.2f, posZ, 16, Heroes.COL[h][0] / 255f, Heroes.COL[h][1] / 255f, Heroes.COL[h][2] / 255f);
+        showBanner(Heroes.SKILL[playerHuman] + "!");
+    }
+
+    private void spawnSkillWall(float gx, float gz, float wyaw) {
+        gx = clamp(gx, 1.5f, map.worldSize - 1.5f);
+        gz = clamp(gz, 1.5f, map.worldSize - 1.5f);
+        GlooWall gw = new GlooWall();
+        gw.x = gx; gw.z = gz; gw.y = computeSupportY(gx, posY + 0.5f, gz, false);
+        gw.yaw = wyaw; gw.deployScale = 0f; gw.hp = gw.maxHp = 320f;
+        glooWalls.add(gw);
+        while (glooWalls.size() > 10) glooWalls.remove(0);
+        spawnBurst(gx, gw.y + 0.2f, gz, 14, 0.42f, 0.33f, 0.22f);
+        if (sound != null) sound.playShieldRise();
+        screenShake = Math.max(screenShake, 0.3f);
+    }
+
+    public final List<float[]> airstrikes = new ArrayList<float[]>();   // {x, z, delay}
+    private boolean leapNoFall = false;
+
+    /** per-frame skill timers, regen and artillery. */
+    private void updateSkills(float dt) {
+        if (skillCd > 0f) skillCd -= dt;
+        if (skillFlash > 0f) skillFlash -= dt * 2f;
+        if (scanT > 0f) scanT -= dt;
+        if (decoyT > 0f) decoyT -= dt;
+        if (skillT > 0f) {
+            skillT -= dt;
+            int k = Heroes.SK[playerHuman];
+            float regen = k == Heroes.SK_HEAL ? 4f : k == Heroes.SK_RUSH ? 3f : k == Heroes.SK_LANGAR ? 6f : k == Heroes.SK_SANJEEVANI ? 12f : 0f;
+            if (regen > 0f && hp > 0 && hp < maxHp) {
+                skillRegenAcc += dt * regen;
+                if (skillRegenAcc >= 1f) { int add = (int) skillRegenAcc; skillRegenAcc -= add; hp = Math.min(maxHp, hp + add); }
+            }
+        }
+        if (onGround && velY <= 0f && skillT <= 0f) leapNoFall = false;
+        for (int i = airstrikes.size() - 1; i >= 0; i--) {
+            float[] a = airstrikes.get(i);
+            a[2] -= dt;
+            if (a[2] <= 0f) {
+                airstrikes.remove(i);
+                float y = computeSupportY(a[0], 200f, a[1], false);
+                explodeAt(a[0], y + 0.3f, a[1], 8f, 150f, "BRAHMASTRA", true);
+            }
+        }
+    }
+
+    /** damage multiplier for the player's outgoing gun damage */
+    private float skillDmgOut(boolean headshot) {
+        float m = 1f;
+        if (skillOn(Heroes.SK_RAGE)) m *= 1.35f;
+        if (headshot && skillOn(Heroes.SK_HITMAN)) m *= 1.5f;
+        return m;
+    }
+
+    /** speed multiplier from hero skills */
+    public float skillSpeedMul() {
+        if (skillT <= 0f) return 1f;
+        int k = Heroes.SK[playerHuman];
+        return k == Heroes.SK_SPRINT ? 1.65f : k == Heroes.SK_RUSH ? 1.4f : k == Heroes.SK_SMOKE ? 1.3f : 1f;
+    }
+
+    /** Bot uses its hero's skill in a simplified way when hurt. */
+    private void botSkill(Enemy e, float dt) {
+        if (e.botSkillCd > 0f) { e.botSkillCd -= dt; }
+        if (e.botIronT > 0f) e.botIronT -= dt;
+        if (e.botSkillCd <= 0f && e.hp < e.maxHp * 0.45f) {
+            e.botSkillCd = 35f + rng.nextFloat() * 20f;
+            e.hp = Math.min(e.maxHp, e.hp + 35f);
+            e.botIronT = 4f;
+            spawnBurst(e.x, e.visualY + 1.2f, e.z, 10, 0.3f, 1f, 0.5f);
+        }
+    }
+
+    /** One bot shoots another bot (visible bot-vs-bot battles near the player). */
+    private void botShootsBot(Enemy e, Enemy o, float dist3D) {
+        float hitProb = clamp(0.42f - dist3D * 0.006f - o.crouchBlend * 0.08f, 0.08f, 0.45f);
+        if (rng.nextFloat() >= hitProb) return;
+        float dmg = (e.type == 3 ? 15f : (e.weaponType == W_SHOTGUN && dist3D < 8f ? 22f : 11f)) * (o.botIronT > 0f ? 0.6f : 1f);
+        o.hp -= dmg;
+        o.hurtFlash = 0.15f;
+        if (o.tgBot == null || rng.nextFloat() < 0.6f) { o.tgBot = e; o.engaged = true; }
+        if (o.hp <= 0f) {
+            e.kills++;
+            e.tgBot = null;
+            if (br != null) br.killBot(o, e, WEAPON_NAMES[e.weaponType]);
+            else { o.alive = false; o.hp = 0f; o.deathAnim = 0.001f; o.deathTimer = 2.5f; }
+            spawnBurst(o.x, o.visualY + 1.0f, o.z, 10, 1.0f, 0.55f, 0.2f);
+        }
+    }
+
+    /** Rescan: nearest hostile bot this bot can fight (solo BR / training: everyone is an enemy). */
+    private void botPickBotTarget(Enemy e, boolean bigMap) {
+        if (e.tgBot != null && (!e.tgBot.alive || e.tgBot.airPhase != AIR_NONE)) e.tgBot = null;
+        if (e.tgScan < 1f) return;          // throttled: rescan ~every 0.6 s (tgScan += 1.6*dt per frame)
+        e.tgScan = 0f;
+        boolean freeForAll = gameMode == Level.MODE_CLASSIC_BR;
+        float pdx = e.x - posX, pdz = e.z - posZ;
+        // far bots keep the cheap abstract skirmish model (BattleRoyale.coarseBot) -> no extra AI cost
+        if (!freeForAll || (bigMap && pdx * pdx + pdz * pdz > 200f * 200f)) { e.tgBot = null; return; }
+        float r = bigMap ? 75f : 30f, best = r * r;
+        Enemy pick = null;
+        for (int i = 0; i < enemies.size(); i++) {
+            Enemy o = enemies.get(i);
+            if (o == e || !o.alive || o.dummy || o.remote || o.airPhase != AIR_NONE) continue;
+            if (lanMatch && o.team == e.team) continue;
+            float d2 = (o.x - e.x) * (o.x - e.x) + (o.z - e.z) * (o.z - e.z);
+            if (d2 < best) { best = d2; pick = o; }
+        }
+        if (pick != null) e.tgBot = pick;
     }
 
     private void awardGold(boolean win) {

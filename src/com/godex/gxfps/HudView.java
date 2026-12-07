@@ -71,12 +71,18 @@ public class HudView extends View {
 
     // ---- in-game
     private final RectF rPause = new RectF(), rCamMode = new RectF(), rWeaponCard = new RectF(), rMinimap = new RectF(),
-            rDriveBtn = new RectF(), rCrateBtn = new RectF(), rAirBtn = new RectF();
+            rDriveBtn = new RectF(), rCrateBtn = new RectF(), rAirBtn = new RectF(), rZipBtn = new RectF();
     // v7: stash / shop context buttons, grenade swap pill, shop modal
     // v7 Gold Royale (lobby lucky draw)
     private final RectF rGoldCard = new RectF(), rRoyaleSpin = new RectF(), rRoyaleBack = new RectF();
     private final RectF[] rSkinBtn = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
     private boolean royaleOpen = false;
+    // v10 heroes screen
+    private boolean heroOpen = false;
+    private final RectF rHeroCard = new RectF(), rHeroBack = new RectF(), rHeroAction = new RectF();
+    private final RectF[] rHeroTiles = new RectF[Heroes.COUNT];
+    private final Bitmap[] heroPortrait = new Bitmap[Heroes.COUNT];
+    private String heroMsg = null; private float heroMsgT = 0f;
     private int royaleTarget = -1;
     private long royaleStartNs = 0L;
     private float royaleShownResult = 0f;
@@ -144,6 +150,7 @@ public class HudView extends View {
         icDrive = GxAssets.loadBitmap(am, "ui/ic_drive.png");
         for (int i = 0; i < 5; i++) wpnIcons[i] = GxAssets.loadBitmap(am, "ui/wpn_" + i + ".png");
         emblem = GxAssets.loadBitmap(am, "ui/gx_emblem.jpg");
+        for (int i = 0; i < Heroes.COUNT; i++) { rHeroTiles[i] = new RectF(); heroPortrait[i] = GxAssets.loadBitmap(am, "ui/hero_" + Heroes.ID[i] + ".jpg"); }
         miniMap = loadScaled(am, "map/bharat_mini.jpg", 1);
         for (int i = 0; i < 3; i++) loadBg[i] = loadScaled(am, "ui/loading_bg_" + (i + 1) + ".jpg", 1);
         lobbyThumb = loadScaled(am, "ui/lobby_bg.jpg", 2);
@@ -202,6 +209,7 @@ public class HudView extends View {
                 case GameState.SCREEN_SPLASH: drawSplash(c, w, h); break;
                 case GameState.SCREEN_LOADING: drawLoading(c, w, h); break;
                 case GameState.SCREEN_LOBBY:
+                    if (heroOpen) { drawHeroes(c, w, h); break; }
                     drawLobby(c, w, h);
                     if (CrashGuard.lastCrash != null && !modePicker && !royaleOpen) {
                         float uu = Math.min(w, h);
@@ -550,6 +558,19 @@ public class HudView extends View {
         rStart.set(w * 0.695f, h * 0.74f, w * 0.985f, h * 0.935f);
         ui.goldButton(c, rStart, "START", gs.gameMode == Level.MODE_CLASSIC_BR ? "100 PLAYERS \u2022 SOLO" : "MATCHMAKING", t, pressed(rStart));
 
+        // ---- v10 HEROES card
+        rHeroCard.set(w * 0.765f, h * 0.142f, w * 0.985f, h * 0.252f);
+        c.save();
+        if (pressed(rHeroCard)) c.scale(0.96f, 0.96f, rHeroCard.centerX(), rHeroCard.centerY());
+        int hc = gs.playerHuman;
+        int acc = Color.rgb(Heroes.COL[hc][0], Heroes.COL[hc][1], Heroes.COL[hc][2]);
+        ui.panel(c, rHeroCard, u * 0.016f, acc, 0.95f);
+        float pr = rHeroCard.height() * 0.4f, pcx = rHeroCard.left + rHeroCard.height() * 0.5f, pcy = rHeroCard.centerY();
+        drawPortrait(c, hc, pcx, pcy, pr, acc);
+        ui.text(c, "HERO \u2022 " + Heroes.NAME[hc], pcx + pr + u * 0.016f, rHeroCard.top + rHeroCard.height() * 0.42f, u * 0.026f, Color.WHITE, Paint.Align.LEFT, false);
+        ui.text(c, Heroes.SKILL[hc] + "  \u2022  TAP TO CHANGE", pcx + pr + u * 0.016f, rHeroCard.top + rHeroCard.height() * 0.76f, u * 0.017f, acc, Paint.Align.LEFT, false);
+        c.restore();
+
         // ---- v7 Gold Royale card + gold balance
         rGoldCard.set(w * 0.765f, h * 0.27f, w * 0.985f, h * 0.465f);
         c.save();
@@ -595,6 +616,125 @@ public class HudView extends View {
         }
         p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(40, 40, 46));
         c.drawCircle(cx, cy + s * 0.72f, s * 0.11f, p);
+    }
+
+    /** circular Blender-rendered face portrait (falls back to initial letter). */
+    private void drawPortrait(Canvas c, int hero, float cx, float cy, float r, int acc) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.rgb(14, 18, 26));
+        c.drawCircle(cx, cy, r, p);
+        Bitmap b = heroPortrait[hero];
+        if (b != null) {
+            c.save();
+            path.reset(); path.addCircle(cx, cy, r * 0.94f, Path.Direction.CW); c.clipPath(path);
+            float bh = r * 2.3f, bw = bh * b.getWidth() / (float) b.getHeight();
+            dst.set(cx - bw * 0.5f, cy - bh * 0.45f, cx + bw * 0.5f, cy + bh * 0.55f);
+            c.drawBitmap(b, null, dst, bp);
+            c.restore();
+        } else {
+            ui.text(c, Heroes.NAME[hero].substring(0, 1), cx, cy + r * 0.35f, r, acc, Paint.Align.CENTER, false);
+        }
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(2f, r * 0.08f)); p.setColor(acc);
+        c.drawCircle(cx, cy, r, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** v10 hero select: roster grid (left), live 3D hero (centre, drawn by GameView), skill card + buy/select (right). */
+    private void drawHeroes(Canvas c, int w, int h) {
+        float u = Math.min(w, h), t = gs.clock;
+        if (gs.heroPreview < 0) gs.heroPreview = gs.playerHuman;
+        int sel = gs.heroPreview;
+        p.setShader(new LinearGradient(0, 0, w * 0.36f, 0, Color.argb(225, 4, 6, 12), Color.argb(0, 4, 6, 12), Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w * 0.36f, h, p);
+        p.setShader(new LinearGradient(w * 0.64f, 0, w, 0, Color.argb(0, 4, 6, 12), Color.argb(225, 4, 6, 12), Shader.TileMode.CLAMP));
+        c.drawRect(w * 0.64f, 0, w, h, p);
+        p.setShader(null);
+        ui.text(c, "HEROES", w * 0.5f, h * 0.1f, u * 0.055f, UiKit.GOLD, Paint.Align.CENTER, false);
+        ui.text(c, "20 BHARAT HEROES \u2022 1 ACTIVE SKILL EACH", w * 0.5f, h * 0.15f, u * 0.02f, UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+        ui.text(c, "\u25CF " + gs.gold + " GOLD", w * 0.97f, h * 0.1f, u * 0.032f, Color.rgb(255, 214, 80), Paint.Align.RIGHT, false);
+        // ---- roster grid 4 x 5
+        float gx0 = w * 0.015f, gy0 = h * 0.165f, gw = w * 0.325f, gh = h * 0.8f;
+        float tw = gw / 4f, th = gh / 5f;
+        for (int i = 0; i < Heroes.COUNT; i++) {
+            int cx = i % 4, cy = i / 4;
+            RectF r = rHeroTiles[i];
+            r.set(gx0 + cx * tw + tw * 0.04f, gy0 + cy * th + th * 0.04f, gx0 + (cx + 1) * tw - tw * 0.04f, gy0 + (cy + 1) * th - th * 0.04f);
+            boolean own = gs.ownsHero(i), isSel = i == sel, eq = i == gs.playerHuman;
+            int acc = Color.rgb(Heroes.COL[i][0], Heroes.COL[i][1], Heroes.COL[i][2]);
+            c.save();
+            if (pressed(r)) c.scale(0.95f, 0.95f, r.centerX(), r.centerY());
+            ui.panel(c, r, u * 0.01f, isSel ? acc : 0, isSel ? 1f : 0.8f);
+            float pr = Math.min(r.width(), r.height()) * 0.3f;
+            drawPortrait(c, i, r.centerX(), r.top + r.height() * 0.38f, pr, own ? acc : Color.rgb(90, 96, 110));
+            if (!own) {   // dim locked heroes
+                p.setColor(Color.argb(110, 0, 0, 0));
+                c.drawCircle(r.centerX(), r.top + r.height() * 0.38f, pr, p);
+            }
+            ui.text(c, Heroes.NAME[i], r.centerX(), r.top + r.height() * 0.8f, u * 0.0175f, own ? Color.WHITE : UiKit.TEXT_DIM, Paint.Align.CENTER, false);
+            String tag = eq ? "IN USE" : (own ? (Heroes.isFree(i) ? "FREE" : "OWNED") : "\u25CF " + Heroes.COST[i]);
+            ui.text(c, tag, r.centerX(), r.top + r.height() * 0.96f, u * 0.014f, eq ? UiKit.GOLD : (own ? UiKit.CYAN : Color.rgb(255, 214, 80)), Paint.Align.CENTER, false);
+            c.restore();
+        }
+        // ---- skill card
+        int acc = Color.rgb(Heroes.COL[sel][0], Heroes.COL[sel][1], Heroes.COL[sel][2]);
+        RectF card = rf; card.set(w * 0.675f, h * 0.2f, w * 0.985f, h * 0.7f);
+        ui.panel(c, card, u * 0.02f, acc, 0.95f);
+        float lx = card.left + u * 0.03f;
+        ui.text(c, Heroes.NAME[sel], lx, card.top + u * 0.07f, u * 0.05f, Color.WHITE, Paint.Align.LEFT, false);
+        ui.text(c, Heroes.TITLE[sel].toUpperCase(), lx, card.top + u * 0.105f, u * 0.02f, acc, Paint.Align.LEFT, false);
+        float sy = card.top + u * 0.17f;
+        drawSkillIcon(c, Heroes.SK[sel], lx + u * 0.035f, sy + u * 0.02f, u * 0.035f, acc, true);
+        ui.text(c, "ACTIVE SKILL", lx + u * 0.085f, sy + u * 0.005f, u * 0.016f, UiKit.TEXT_DIM, Paint.Align.LEFT, false);
+        ui.text(c, Heroes.SKILL[sel], lx + u * 0.085f, sy + u * 0.04f, u * 0.03f, Color.WHITE, Paint.Align.LEFT, false);
+        ui.text(c, Heroes.DESC[sel], lx, sy + u * 0.11f, u * 0.021f, UiKit.TEXT, Paint.Align.LEFT, false);
+        ui.text(c, "COOLDOWN  " + (int) Heroes.CD[sel] + "s" + (Heroes.DUR[sel] > 0 ? "   \u2022   DURATION  " + (int) Heroes.DUR[sel] + "s" : ""),
+                lx, sy + u * 0.16f, u * 0.019f, UiKit.CYAN, Paint.Align.LEFT, false);
+        // ---- action button
+        rHeroAction.set(w * 0.695f, h * 0.74f, w * 0.985f, h * 0.92f);
+        boolean own = gs.ownsHero(sel), eq = sel == gs.playerHuman;
+        if (eq) ui.darkButton(c, rHeroAction, "SELECTED", UiKit.GOLD, pressed(rHeroAction), true);
+        else if (own) ui.goldButton(c, rHeroAction, "SELECT", Heroes.NAME[sel], t, pressed(rHeroAction));
+        else ui.goldButton(c, rHeroAction, "BUY  \u25CF " + Heroes.COST[sel], gs.gold >= Heroes.COST[sel] ? "GOLD ROYALE" : "NEED " + (Heroes.COST[sel] - gs.gold) + " MORE GOLD", t, pressed(rHeroAction));
+        if (heroMsg != null && heroMsgT > t) ui.text(c, heroMsg, w * 0.5f, h * 0.95f, u * 0.026f, UiKit.GOLD, Paint.Align.CENTER, false);
+        ui.text(c, "DRAG TO ROTATE", w * 0.5f, h * 0.9f, u * 0.018f, Color.argb(150, 255, 255, 255), Paint.Align.CENTER, false);
+        rHeroBack.set(w * 0.02f, h * 0.025f, w * 0.13f, h * 0.115f);
+        ui.darkButton(c, rHeroBack, "BACK", UiKit.TEXT, pressed(rHeroBack), false);
+    }
+
+    /** simple vector glyph per skill family. */
+    private void drawSkillIcon(Canvas c, int kind, float cx, float cy, float r, int col, boolean ring) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.argb(200, 10, 14, 22));
+        if (ring) c.drawCircle(cx, cy, r, p);
+        p.setColor(col);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r * 0.14f);
+        if (ring) c.drawCircle(cx, cy, r, p);
+        p.setStyle(Paint.Style.FILL);
+        float s = r * 0.5f;
+        switch (kind) {
+            case Heroes.SK_HEAL: case Heroes.SK_SANJEEVANI: case Heroes.SK_LANGAR: case Heroes.SK_LIFESTEAL:
+                c.drawRect(cx - s * 0.28f, cy - s, cx + s * 0.28f, cy + s, p); c.drawRect(cx - s, cy - s * 0.28f, cx + s, cy + s * 0.28f, p); break;
+            case Heroes.SK_IRON: case Heroes.SK_REPAIR:
+                path.reset(); path.moveTo(cx, cy - s); path.lineTo(cx + s * 0.85f, cy - s * 0.6f); path.lineTo(cx + s * 0.7f, cy + s * 0.4f);
+                path.lineTo(cx, cy + s); path.lineTo(cx - s * 0.7f, cy + s * 0.4f); path.lineTo(cx - s * 0.85f, cy - s * 0.6f); path.close(); c.drawPath(path, p); break;
+            case Heroes.SK_RUSH: case Heroes.SK_SPRINT: case Heroes.SK_SMOKE: case Heroes.SK_LEAP:
+                for (int k = 0; k < 2; k++) { float o = (k - 0.5f) * s * 0.9f; path.reset(); path.moveTo(cx - s * 0.5f + o, cy - s);
+                    path.lineTo(cx + s * 0.5f + o, cy); path.lineTo(cx - s * 0.5f + o, cy + s); path.lineTo(cx - s * 0.15f + o, cy); path.close(); c.drawPath(path, p); }
+                break;
+            case Heroes.SK_FORT: case Heroes.SK_RING:
+                for (int k = -1; k <= 1; k++) c.drawRect(cx + k * s * 0.7f - s * 0.3f, cy - s * 0.8f, cx + k * s * 0.7f + s * 0.3f, cy + s * 0.8f, p); break;
+            case Heroes.SK_SCAN: case Heroes.SK_DECOY: case Heroes.SK_GHOST:
+                rf2.set(cx - s, cy - s * 0.55f, cx + s, cy + s * 0.55f); c.drawOval(rf2, p);
+                p.setColor(Color.rgb(10, 14, 22)); c.drawCircle(cx, cy, s * 0.35f, p); break;
+            case Heroes.SK_EMP:
+                path.reset(); path.moveTo(cx + s * 0.2f, cy - s); path.lineTo(cx - s * 0.5f, cy + s * 0.1f); path.lineTo(cx, cy + s * 0.1f);
+                path.lineTo(cx - s * 0.2f, cy + s); path.lineTo(cx + s * 0.5f, cy - s * 0.1f); path.lineTo(cx, cy - s * 0.1f); path.close(); c.drawPath(path, p); break;
+            default:   // rage / rapid / hitman / airstrike: crosshair
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r * 0.12f);
+                c.drawCircle(cx, cy, s * 0.7f, p);
+                c.drawLine(cx - s, cy, cx + s, cy, p); c.drawLine(cx, cy - s, cx, cy + s, p);
+                p.setStyle(Paint.Style.FILL);
+        }
     }
 
     private void drawGoldRoyale(Canvas c, int w, int h) {
@@ -1300,7 +1440,8 @@ public class HudView extends View {
             GameState.Enemy e = gs.enemies.get(i);
             if (!e.alive) continue;
             if (e.friendly) { p.setColor(UiKit.CYAN); c.drawCircle(ox + e.x * scale, oy + e.z * scale, u * 0.007f, p); }
-            else if (!big || (e.muzzleFlash > 0f && Math.hypot(e.x - gs.posX, e.z - gs.posZ) < 150f)) {
+            else if (!big || (e.muzzleFlash > 0f && Math.hypot(e.x - gs.posX, e.z - gs.posZ) < 150f)
+                    || (gs.scanT > 0f && Math.hypot(e.x - gs.posX, e.z - gs.posZ) < 90f)) {
                 p.setColor(Color.rgb(255, 68, 68));
                 c.drawCircle(ox + e.x * scale, oy + e.z * scale, u * 0.005f, p);
             }
@@ -1321,6 +1462,22 @@ public class HudView extends View {
     }
 
     private void drawV7Markers(Canvas c, float ox, float oy, float sc, float u, float k) {
+        if (gs.map != null && !gs.map.ziplines.isEmpty()) {         // v10 ziplines: cyan dashed cable + tower dots
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(2f, u * 0.0032f * k));
+            p.setColor(Color.argb(230, 80, 230, 255));
+            for (float[] z : gs.map.ziplines) {
+                float x0 = ox + z[8] * sc, y0 = oy + z[10] * sc, x1 = ox + z[11] * sc, y1 = oy + z[13] * sc;
+                int n = 14;
+                for (int i = 0; i < n; i += 2)
+                    c.drawLine(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, x0 + (x1 - x0) * (i + 1) / n, y0 + (y1 - y0) * (i + 1) / n, p);
+            }
+            p.setStyle(Paint.Style.FILL);
+            for (float[] z : gs.map.ziplines) {
+                c.drawCircle(ox + z[8] * sc, oy + z[10] * sc, u * 0.006f * k, p);
+                c.drawCircle(ox + z[11] * sc, oy + z[13] * sc, u * 0.006f * k, p);
+            }
+        }
         p.setStyle(Paint.Style.FILL);
         for (int i = 0; i < gs.foodStalls.size(); i++) {            // v8 food stalls: steaming bowl icon
             GameState.FoodStall fs = gs.foodStalls.get(i);
@@ -1653,6 +1810,28 @@ public class HudView extends View {
                 caption(c, "SHIELD", cx, cy, r, u); badge(c, String.valueOf(gs.glooCount), cx, cy, r); break;
             case HudLayout.HEAL: bmpBtn(c, icMedkit, cx, cy, r, active); badge(c, String.valueOf(gs.medkitCount), cx, cy, r); break;
             case HudLayout.RELOAD: roundBg(c, cx, cy, r, active); ui.iconReload(c, cx, cy, r * 1.1f, iconCol); break;
+            case HudLayout.SKILL: {
+                int hh = gs.playerHuman;
+                int acc = Color.rgb(Heroes.COL[hh][0], Heroes.COL[hh][1], Heroes.COL[hh][2]);
+                boolean ready = gs.skillReady();
+                roundBg(c, cx, cy, r, gs.skillT > 0f);
+                drawSkillIcon(c, Heroes.SK[hh], cx, cy, r * 0.8f, ready ? acc : Color.rgb(110, 116, 128), false);
+                if (!ready) {   // cooldown sweep + seconds
+                    float frac = Math.max(0f, Math.min(1f, gs.skillCd / Heroes.CD[hh]));
+                    p.setStyle(Paint.Style.FILL); p.setColor(Color.argb(150, 0, 0, 0));
+                    rf2.set(cx - r, cy - r, cx + r, cy + r);
+                    c.drawArc(rf2, -90f, 360f * frac, true, p);
+                    ui.text(c, String.valueOf((int) Math.ceil(gs.skillCd)), cx, cy + r * 0.22f, r * 0.62f, Color.WHITE, Paint.Align.CENTER, false);
+                } else {
+                    float pulse = 0.5f + 0.5f * (float) Math.sin(gs.clock * 5f);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r * 0.1f);
+                    p.setColor(Color.argb((int) (120 + 120 * pulse), Color.red(acc), Color.green(acc), Color.blue(acc)));
+                    c.drawCircle(cx, cy, r * (1.06f + 0.06f * pulse), p);
+                    p.setStyle(Paint.Style.FILL);
+                }
+                caption(c, Heroes.SKILL[hh], cx, cy, r, u);
+                break;
+            }
             case HudLayout.GRENADE: {
                 roundBg(c, cx, cy, r, active);
                 boolean smoke = gs.grenadeMode == 1;
@@ -1666,7 +1845,7 @@ public class HudView extends View {
 
     private void drawTouchControls(Canvas c, int w, int h, float u) {
         for (int i = 0; i < HudLayout.COUNT; i++) rCtl[i].setEmpty();
-        rDriveBtn.setEmpty(); rCrateBtn.setEmpty(); rAirBtn.setEmpty();
+        rDriveBtn.setEmpty(); rCrateBtn.setEmpty(); rAirBtn.setEmpty(); rZipBtn.setEmpty();
         // joystick (floating, BGMI-style follow)
         float jr = layout.r[HudLayout.JOY] * u;
         joyRadius = jr;
@@ -1720,10 +1899,19 @@ public class HudView extends View {
         // ---- contextual DRIVE / OPEN CRATE
         float ctxY = h * 0.6f;
         if (gs.drivingVehicle != null || gs.nearbyVehicle != null) {
-            rDriveBtn.set(w * 0.43f, ctxY, w * 0.57f, ctxY + h * 0.1f);
             boolean driving = gs.drivingVehicle != null;
+            if (driving) rDriveBtn.set(w * 0.66f, h * 0.60f, w * 0.77f, h * 0.69f);   // v10: off-centre so the seated rider stays visible
+            else rDriveBtn.set(w * 0.43f, ctxY, w * 0.57f, ctxY + h * 0.1f);
             ui.darkButton(c, rDriveBtn, driving ? "EXIT" : "DRIVE", driving ? UiKit.RED : Color.rgb(60, 230, 130), pressed(rDriveBtn), true);
             ctxY -= h * 0.12f;
+        }
+        if (gs.zipNear >= 0 && gs.zipLine < 0) {                 // v10 zipline
+            rZipBtn.set(w * 0.40f, ctxY, w * 0.60f, ctxY + h * 0.1f);
+            ui.goldButton(c, rZipBtn, "ZIPLINE", "TO " + gs.zipDestination(), gs.clock, pressed(rZipBtn));
+            ctxY -= h * 0.12f;
+        } else if (gs.zipLine >= 0) {
+            ui.text(c, "ZIPLINE → " + gs.zipRidingTo() + "   " + Math.round(gs.zipSpeed * 3.6f) + " KM/H",
+                    w * 0.5f, h * 0.30f, u * 0.024f, Color.rgb(120, 235, 255), Paint.Align.CENTER, false);
         }
         if (gs.br != null && gs.br.nearestClosedDrop(gs.posX, gs.posZ, 2.6f) != null) {
             rCrateBtn.set(w * 0.41f, ctxY, w * 0.59f, ctxY + h * 0.1f);
@@ -1770,6 +1958,7 @@ public class HudView extends View {
                 case HudLayout.HEAL: active = gs.healCd > 0f; break;
                 case HudLayout.RELOAD: active = gs.reloading; break;
                 case HudLayout.GRENADE: active = false; break;
+                case HudLayout.SKILL: active = gs.skillT > 0f; break;
             }
             drawControl(c, i, cx, cy, r, active, u);
             rCtl[i].set(cx - r, cy - r, cx + r, cy + r);
@@ -2256,8 +2445,14 @@ public class HudView extends View {
         switch (gs.screen) {
             case GameState.SCREEN_LOBBY:
                 if (modePicker) return new RectF[]{rBack, rModeOpts[0], rModeOpts[1], rModeOpts[2], rModeOpts[3]};
+                if (heroOpen) {
+                    RectF[] b = new RectF[Heroes.COUNT + 2];
+                    b[0] = rHeroBack; b[1] = rHeroAction;
+                    System.arraycopy(rHeroTiles, 0, b, 2, Heroes.COUNT);
+                    return b;
+                }
                 if (royaleOpen) return new RectF[]{rRoyaleBack, rRoyaleSpin, rSkinBtn[0], rSkinBtn[1], rSkinBtn[2], rSkinBtn[3], rSkinBtn[4]};
-                return new RectF[]{rStart, rModeCard, rGoldCard, rSettings, rSound, rHowTo, rLanTile, rTrainTile, rHudTile, rSetTile,
+                return new RectF[]{rStart, rModeCard, rGoldCard, rHeroCard, rSettings, rSound, rHowTo, rLanTile, rTrainTile, rHudTile, rSetTile,
                         rWeaponChips[0], rWeaponChips[1], rWeaponChips[2], rWeaponChips[3], rWeaponChips[4], rPlayerCard};
             case GameState.SCREEN_HOWTO: return new RectF[]{rBack};
             case GameState.SCREEN_SETTINGS:
@@ -2280,6 +2475,19 @@ public class HudView extends View {
                 for (int i = 0; i < 4; i++) if (b == rModeOpts[i]) { gs.selectMode(i); modePicker = false; confirm(); return; }
                 return;
             }
+            if (heroOpen) {
+                if (b == rHeroBack) { heroOpen = false; gs.heroPreview = -1; back(); return; }
+                if (b == rHeroAction) {
+                    int sel = gs.heroPreview < 0 ? gs.playerHuman : gs.heroPreview;
+                    int r = gs.buyOrSelectHero(sel);
+                    if (r < 0) { heroMsg = "NOT ENOUGH GOLD \u2022 WIN MATCHES, KILL RAKSHAS & BOTS"; if (gs.sound != null) gs.sound.uiBack(); }
+                    else { heroMsg = (r == 2 ? "UNLOCKED " : "SELECTED ") + Heroes.NAME[sel] + "!"; confirm(); }
+                    heroMsgT = gs.clock + 2.5f;
+                    return;
+                }
+                for (int i = 0; i < Heroes.COUNT; i++) if (b == rHeroTiles[i]) { gs.heroPreview = i; if (gs.sound != null) gs.sound.uiSwitch(); return; }
+                return;
+            }
             if (royaleOpen) {
                 boolean spinning = royaleTarget >= 0 && (System.nanoTime() - royaleStartNs) / 1e9f < ROYALE_SPIN_S;
                 if (b == rRoyaleBack) { if (!spinning) { royaleOpen = false; back(); } return; }
@@ -2292,6 +2500,7 @@ public class HudView extends View {
                 for (int i = 0; i < rSkinBtn.length; i++) if (b == rSkinBtn[i] && !spinning) { gs.equipChute(i); click(); return; }
                 return;
             }
+            if (b == rHeroCard) { heroOpen = true; gs.heroPreview = gs.playerHuman; if (gs.sound != null) gs.sound.uiOpen(); return; }
             if (b == rGoldCard) { royaleOpen = true; royaleTarget = -1; if (gs.sound != null) gs.sound.uiOpen(); return; }
             if (b == rStart) { confirm(); resetPointers(); gs.requestStart(); return; }
             if (b == rModeCard) { modePicker = true; if (gs.sound != null) gs.sound.uiOpen(); return; }
@@ -2380,6 +2589,7 @@ public class HudView extends View {
                 if (rCamMode.contains(x, y)) { gs.toggleCameraMode(); return; }
                 if (!rAirBtn.isEmpty() && rAirBtn.contains(x, y)) { gs.jump(); return; }
                 if (!rDriveBtn.isEmpty() && rDriveBtn.contains(x, y)) { gs.toggleDrive(); return; }
+                if (!rZipBtn.isEmpty() && rZipBtn.contains(x, y)) { gs.useZipline(); return; }
                 if (!rCrateBtn.isEmpty() && rCrateBtn.contains(x, y)) { if (gs.tryOpenCrate() && gs.sound != null) gs.sound.playCrateOpen(); return; }
                 if (!rWeaponCard.isEmpty() && rWeaponCard.contains(x, y)) { gs.cycleNextWeapon(); return; }
                 for (int s = 0; s < 5; s++) if (!rSlotPills[s].isEmpty() && rSlotPills[s].contains(x, y)) { gs.selectWeapon(s); return; }
@@ -2395,6 +2605,7 @@ public class HudView extends View {
                         if (hit(HudLayout.HEAL, x, y)) { gs.useMedkit(); return; }
                         if (hit(HudLayout.RELOAD, x, y)) { gs.reload(); return; }
                         if (hit(HudLayout.GRENADE, x, y)) { gs.throwGrenade(); return; }
+                        if (hit(HudLayout.SKILL, x, y)) { gs.useSkill(); return; }
                         if (hit(HudLayout.FIRE_L, x, y) && leftFirePtr == -1) { leftFirePtr = pid; gs.fireHeld = true; return; }
                     }
                     if (hit(HudLayout.FIRE_R, x, y) && rightFirePtr == -1) {

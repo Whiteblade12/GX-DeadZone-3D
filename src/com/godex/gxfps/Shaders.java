@@ -122,6 +122,23 @@ public final class Shaders {
             "    col = mix(albedo * (amb + sunC * 0.45 * sh), refl * 1.15, 0.22 + 0.62 * fres);\n" +
             "    col += sunC * pow(max(dot(reflect(-V, N), uSunDir), 0.0), 220.0) * 2.2 * sh;\n" +
             "  }\n" +
+            // v10 clear-coat paint / glass: fresnel sky-ground environment reflection + sharp sun glint
+            "  if (uMode == 6) {\n" +
+            "    vec3 R = reflect(-V, N);\n" +
+            "    float fr = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 5.0);\n" +
+            "    vec3 envSky = mix(vec3(0.78, 0.86, 1.0), skyC, clamp(R.y * 1.6, 0.0, 1.0));\n" +
+            "    vec3 env = pow(mix(gndC * 0.55, envSky, smoothstep(-0.12, 0.08, R.y)), vec3(2.2)) * 1.35;\n" +
+            "    col = col * (1.0 - fr * 0.45) + env * (0.06 + 0.6 * fr) * uSpec * (0.5 + 0.5 * sh);\n" +
+            "    col += sunC * pow(max(dot(R, uSunDir), 0.0), 320.0) * 2.6 * uSpec * sh;\n" +
+            "  }\n" +
+            // v10 fur (gorilla Rakshas): soft wrap light, back-lit sheen, fine strand noise near the camera
+            "  if (uMode == 7) {\n" +
+            "    float wrap = clamp((dot(N, uSunDir) + 0.45) / 1.45, 0.0, 1.0);\n" +
+            "    float hs = fract(sin(dot(floor(vWorld * vec3(48.0, 7.0, 48.0)), vec3(12.9898, 78.233, 37.719))) * 43758.5453);\n" +
+            "    float strand = mix(1.0, 0.72 + 0.56 * hs, clamp(1.0 - camD / 28.0, 0.0, 1.0));\n" +
+            "    float sheen = pow(1.0 - max(dot(N, V), 0.0), 2.5);\n" +
+            "    col = albedo * strand * (amb * 1.15 + sunC * wrap * sh * 0.85) + albedo * sunC * sheen * 0.9 * (0.3 + 0.7 * sh) + skyC * rim * 0.5;\n" +
+            "  }\n" +
             "  col = mix(col, albedo * 1.7, uUnlit);\n" +
             "  float fog = 1.0 - exp(-max(camD - uFogParams.x, 0.0) * uFogParams.y);\n" +
             // height fog: thinner high up (plane / hills look across the island)

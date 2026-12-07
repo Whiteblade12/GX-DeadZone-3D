@@ -61,6 +61,12 @@ public final class VehicleTypes {
     public static final float[] CAM_BACK = {5.6f, 6.0f, 6.0f, 5.8f, 6.0f, 9.0f, 12.5f, 5.2f, 10.5f, 7.5f, 3.6f, 4.2f, 7.0f, 6.2f, 7.2f};
     public static final float[] CAM_UP = {2.3f, 2.3f, 2.2f, 2.0f, 2.3f, 3.6f, 4.2f, 2.3f, 4.0f, 2.8f, 1.7f, 1.9f, 2.8f, 2.3f, 3.0f};
 
+    /** v10 driver seat (Blender gen_vehicles.py veh_seats.json): local x, cushion y, cushion z; pose 0 car, 1 bike, 2 cycle, 3 tank hatch */
+    public static final float[] SEAT_X = {-0.40f, -0.411f, -0.36f, -0.36f, -0.36f, -0.45f, -0.6f, 0f, 0.4f, -0.25f, 0f, 0f, -0.448f, -0.367f, -0.404f};
+    public static final float[] SEAT_Y = {0.86f, 0.675f, 0.547f, 0.552f, 0.548f, 1.62f, 1.25f, 0.92f, 1.95f, 1.11f, 1.0f, 0.96f, 0.691f, 0.672f, 0.688f};
+    public static final float[] SEAT_Z = {-0.40f, 0.769f, 0.476f, -0.052f, 0.433f, 1.95f, 4.4f, 0.70f, -0.6f, -0.5f, -0.2f, -0.30f, 0.99f, 0.745f, 1.26f};
+    public static final int[] SEAT_POSE = {0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 2, 1, 0, 0, 0};
+
     public static boolean isWater(int t) { return t == BOAT; }
     public static boolean isTwoWheel(int t) { return t == CYCLE || t == MOTO; }
     public static boolean hasCannon(int t) { return t == TANK; }
