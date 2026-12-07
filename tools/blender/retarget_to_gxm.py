@@ -55,8 +55,9 @@ def fit(d):
     outN /= np.maximum(np.linalg.norm(outN, axis=1, keepdims=True), 1e-6)
     return outP.astype(np.float32), outN.astype(np.float32), s
 
-def write_gxm(path, P, N, UV, jn, w, idx):
+def write_gxm(path, P, N, UV, jn, w, idx, skin=None):
     uv = UV.copy(); uv[:, 1] = 1.0 - uv[:, 1]           # GL texture origin: image row 0 at v=0
+    if skin is not None: uv[skin > 0.5, 0] += 2.0          # v11: u >= 1.5 flags body skin (complexion tint in SKIN_VS)
     verts = np.hstack([P, N, uv, jn.astype(np.float32), w.astype(np.float32)]).astype("<f4")
     assert len(verts) < 65536, len(verts)
     ix = idx.reshape(-1).astype("<u2")
@@ -69,7 +70,7 @@ for cid in ids:
     for lod in (0, 1):
         d = np.load(f"{src}/{cid}_lod{lod}.npz")
         P, N, s = fit(d)
-        sz = write_gxm(f"{out}/models/hum_{cid}{'_lod1' if lod else ''}.gxm", P, N, d["uv"], d["jnt"], d["wgt"], d["idx"])
+        sz = write_gxm(f"{out}/models/hum_{cid}{'_lod1' if lod else ''}.gxm", P, N, d["uv"], d["jnt"], d["wgt"], d["idx"], d["skin"] if "skin" in d.files else None)
         print(cid, "lod", lod, "verts", len(P), "tris", len(d["idx"]), "scale %.3f" % s,
               "bbox", np.round(P.min(0), 3), np.round(P.max(0), 3), "%d KB" % (sz // 1024))
     im = Image.open(f"{src}/{cid}_atlas.png").convert("RGB")

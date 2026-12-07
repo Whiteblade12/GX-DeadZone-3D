@@ -56,6 +56,7 @@ for (c, f) in poses:
     me = bpy.data.meshes.new("c"); me.from_pydata(to_b(P + np.array([xoff, 0, 0])), [], I.tolist())
     uv = me.uv_layers.new(name="UVMap")
     lu = V[I.reshape(-1), 6:8].copy(); lu[:, 1] = 1.0 - lu[:, 1]
+    lu[:, 0] = np.where(lu[:, 0] > 1.5, lu[:, 0] - 2.0, lu[:, 0])   # v11 skin flag (complexion) offset
     uv.data.foreach_set("uv", lu.ravel())
     for p in me.polygons: p.use_smooth = True
     ob = bpy.data.objects.new("c", me); sc.collection.objects.link(ob); me.materials.append(mat)

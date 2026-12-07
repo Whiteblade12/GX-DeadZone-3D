@@ -557,26 +557,67 @@ def export_npz(ob, rig, path):
             tri.append(j)
         idx.append(tri)
     vid = np.array(vid)
+    sgi = ob.vertex_groups["skinflag"].index if "skinflag" in ob.vertex_groups else -1
+    SK = np.zeros(len(me.vertices), np.float32)
+    if sgi >= 0:
+        for v in me.vertices:
+            for g in v.groups:
+                if g.group == sgi and g.weight > 0.5: SK[v.index] = 1.0
     W = VW[vid]
     top = np.argsort(-W, 1)[:, :4]
     tw = np.take_along_axis(W, top, 1); tw = tw / np.maximum(tw.sum(1, keepdims=True), 1e-6)
     bh = np.array([rig.data.bones[n].head_local for n in M22], np.float32)
     bt = np.array([rig.data.bones[n].tail_local for n in M22], np.float32)
     np.savez(path, pos=np.array(pos, np.float32), nrm=np.array(nrm, np.float32), uv=np.array(uvs, np.float32),
-             idx=np.array(idx, np.int32), jnt=top.astype(np.float32), wgt=tw.astype(np.float32), bone_head=bh, bone_tail=bt)
+             idx=np.array(idx, np.int32), jnt=top.astype(np.float32), wgt=tw.astype(np.float32), bone_head=bh, bone_tail=bt,
+             skin=SK[vid])
     print("  export", os.path.basename(path), len(pos), "verts", len(idx), "tris")
     return len(pos), len(idx)
 
 # ------------------------------------------------------------------------------------------------ build one
-BUDGET = {"body": 7600, "fedora01": 700, "suit": 3800, "helmet": 1000, "boots": 800, "hair": 1000, "eyes": 200,
+BUDGET = {"body": 9200, "fedora01": 700, "suit": 3800, "helmet": 1000, "boots": 800, "hair": 1000, "eyes": 200,
           "gloves": 1600, "turban": 1100, "vest": 1100, "beard": 700, "moustache": 200, "shemagh": 720, "beret": 500}
+
+# ------------------------------------------------------------------------------------------------ v11 body shape
+_TGT_DIR = None
+def _target_exists(name):
+    global _TGT_DIR
+    if _TGT_DIR is None:
+        import glob
+        _TGT_DIR = {os.path.basename(p)[:-len(".target.gz")] for p in glob.glob(os.path.expanduser(
+            "~/.config/blender/4.2/extensions/user_default/mpfb/data/targets/*/*.target.gz"))}
+    return name in _TGT_DIR
+
+def body_targets(spec):
+    """v11 (rev4): athletic, readable silhouettes. Men: V-taper, pecs, lats, delts, biceps/forearms, quads.
+    Women: fuller bust, narrow waist, wider hips, fuller glutes, toned arms/thighs. Scaled by the hero's muscle value."""
+    m = spec["muscle"]; k = 0.55 + 0.6 * max(0.0, min(1.0, m))
+    t = []
+    def both(n, v): t.extend([("l-" + n, v), ("r-" + n, v)])
+    if spec["gender"] > 0.5:
+        t += [("torso-vshape-incr", 0.60 * k), ("torso-muscle-pectoral-incr", 0.65 * k), ("torso-muscle-dorsi-incr", 0.50 * k),
+              ("measure-shoulder-dist-incr", 0.35 * k), ("neck-scale-horiz-incr", 0.25 * k), ("measure-waist-circ-decr", 0.20 * k),
+              ("stomach-tone-incr", 0.5 * k), ("measure-upperarm-circ-incr", 0.35 * k)]
+        both("upperarm-muscle-incr", 0.75 * k); both("upperarm-shoulder-muscle-incr", 0.70 * k); both("lowerarm-muscle-incr", 0.55 * k)
+        both("upperleg-muscle-incr", 0.40 * k); both("lowerleg-muscle-incr", 0.35 * k)
+    else:
+        t += [("measure-bust-circ-incr", 0.30), ("breast-trans-up", 0.25), ("breast-point-incr", 0.15),
+              ("measure-waist-circ-decr", 0.50), ("hip-scale-horiz-incr", 0.42), ("measure-hips-circ-incr", 0.30),
+              ("buttocks-volume-incr", 0.55), ("stomach-tone-incr", 0.4), ("measure-shoulder-dist-decr", 0.10)]
+        both("upperarm-muscle-incr", 0.25 * k); both("upperarm-shoulder-muscle-incr", 0.2 * k)
+        both("upperleg-scale-horiz-incr", 0.18); both("upperleg-muscle-incr", 0.25 * k); both("lowerleg-muscle-incr", 0.2 * k)
+    out = [{"target": n, "value": round(min(1.0, v), 3)} for n, v in t if _target_exists(n)]
+    miss = [n for n, _ in t if not _target_exists(n)]
+    if miss: print("  body targets missing:", miss)
+    return out
 
 def build(spec):
     clear_scene()
     info = HumanService._create_default_human_info_dict()
     ra, rc, rf = spec["race"]
     info["phenotype"].update({"gender": spec["gender"], "age": spec["age"], "muscle": spec["muscle"], "weight": spec["weight"],
-                              "height": spec["height"], "proportions": spec["prop"], "cupsize": 0.45, "firmness": 0.6,
+                              "height": spec["height"], "proportions": max(spec["prop"], 0.9),
+                              "cupsize": 0.45 if spec["gender"] > 0.5 else 0.74, "firmness": 0.6 if spec["gender"] > 0.5 else 0.78,
                               "race": {"asian": ra, "caucasian": rc, "african": rf}})
     if not licence_ok("clothes", spec["suit"]): spec["suit"] = "male_worksuit01" if spec["gender"] > 0.5 else "female_casualsuit01"
     if not licence_ok("clothes", spec["boots"]): spec["boots"] = "shoes02"
@@ -591,6 +632,8 @@ def build(spec):
                  "eyebrows": "%s/%s.mhclo" % (spec["brows"], spec["brows"]), "eyelashes": "", "teeth": "", "tongue": "",
                  "skin_mhmat": "%s/%s.mhmat" % (spec["skin"], spec["skin"]), "skin_material_type": "MAKESKIN",
                  "clothes_material_type": "MAKESKIN", "eyes_material_type": "MAKESKIN"})
+    info["targets"] = body_targets(spec)
+    print("  body targets", len(info["targets"]))
     s = HumanService.get_default_deserialization_settings(); s["subdiv_levels"] = 0
     basemesh = HumanService.deserialize_from_dict(info, s)
     coll = bpy.context.scene.collection
@@ -705,7 +748,8 @@ def build(spec):
     hi.hide_render = True
     # protect the face during body decimation
     # v10.2: hands + face keep their detail (fingers were collapsed into mittens); forearms decimate normally
-    pidx = {vg.index for vg in body.vertex_groups if vg.name in ("mixamorig:Head", "mixamorig:Neck") or "Hand" in vg.name}
+    pidx = {vg.index for vg in body.vertex_groups if vg.name in ("mixamorig:Head", "mixamorig:Neck") or "Hand" in vg.name
+            or "ForeArm" in vg.name or vg.name in ("mixamorig:LeftArm", "mixamorig:RightArm")}   # v11: arms kept round (forearms collapsed)
     if pidx:
         pg = body.vertex_groups.new(name="protect")
         ids = [v.index for v in body.data.vertices if any(g.group in pidx and g.weight > 0.3 for g in v.groups)]
@@ -718,6 +762,8 @@ def build(spec):
                "vest" if n.startswith("vest") else n.split(".")[0])
         if n.startswith("pouch") or n.startswith("pack"): continue
         decimate_to(o, BUDGET.get(cat, 1500), merge=0.05 if cat == "helmet" else 0.0, protect="protect" if o is body else None)
+    # ---- v11 complexion: tag every body-skin vertex (face, neck, arms, hands) before the join
+    sg = body.vertex_groups.new(name="skinflag"); sg.add([v.index for v in body.data.vertices], 1.0, "REPLACE")
     # ---- join
     bpy.ops.object.select_all(action="DESELECT")
     for o in allm: o.select_set(True)

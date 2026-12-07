@@ -36,6 +36,7 @@ public final class Shaders {
             "uniform sampler2D uNrm1;\n" +      // terrain rock normal
             "uniform float uNrmOn;\n" +
             "uniform vec2 uFogParams;\n" +      // x = start (m), y = density
+            "uniform float uBaseY;\n" +         // v11 car paint: vehicle ground height (grime / occlusion)
             "out vec4 fragColor;\n" +
             "vec3 perturb(vec3 N, vec3 p, vec2 uv, vec3 tn) {\n" +
             "  vec3 dp1 = dFdx(p), dp2 = dFdy(p);\n" +
@@ -133,6 +134,31 @@ public final class Shaders {
             "    col = col * (1.0 - fr * 0.45) + env * (0.06 + 0.6 * fr) * uSpec * (0.5 + 0.5 * sh);\n" +
             "    col += sunC * pow(max(dot(R, uSunDir), 0.0), 320.0) * 2.6 * uSpec * sh;\n" +
             "  }\n" +
+            // v11 car paint: studio horizon reflections, metallic flakes, sun glint, road grime + underside occlusion
+            "  if (uMode == 9) {\n" +
+            "    float mx = max(base.r, max(base.g, base.b)), mn = min(base.r, min(base.g, base.b));\n" +
+            "    float lum = dot(base, vec3(0.299, 0.587, 0.114));\n" +
+            "    float sat = (mx - mn) / max(mx, 0.001);\n" +
+            "    float paint = clamp(smoothstep(0.10, 0.28, sat) * smoothstep(0.06, 0.18, lum) + smoothstep(0.50, 0.72, lum), 0.0, 1.0);\n" +
+            "    vec3 R = reflect(-V, N);\n" +
+            "    float fr = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 5.0);\n" +
+            "    vec3 skyR = mix(vec3(0.96, 0.97, 1.0), skyC * 1.15, clamp(R.y * 2.2, 0.0, 1.0));\n" +
+            "    vec3 env = pow(mix(gndC * 0.32, skyR, smoothstep(-0.025, 0.035, R.y)), vec3(2.2)) * 1.45;\n" +
+            "    env += vec3(0.9) * exp(-abs(R.y - 0.02) * 30.0) * 0.55;\n" +
+            "    vec3 cell = floor(vWorld * 85.0);\n" +
+            "    float hs = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);\n" +
+            "    vec3 fn = normalize(N + (vec3(fract(hs * 7.13), fract(hs * 13.7), fract(hs * 3.31)) - 0.5) * 0.9);\n" +
+            "    float flake = pow(max(dot(reflect(-V, fn), uSunDir), 0.0), 48.0) * step(0.5, hs) * clamp(1.0 - camD / 30.0, 0.0, 1.0);\n" +
+            "    col = col * (1.0 - fr * 0.5 * paint) + env * (0.05 + 0.62 * fr) * paint * uSpec * (0.45 + 0.55 * sh);\n" +
+            "    col += sunC * pow(max(dot(R, uSunDir), 0.0), 420.0) * 3.2 * uSpec * sh * paint;\n" +
+            "    col += albedo * sunC * flake * 1.4 * paint * sh * uSpec;\n" +
+            "    float hl = vWorld.y - uBaseY;\n" +
+            "    float gr = 1.0 - smoothstep(0.08, 0.80, hl);\n" +
+            "    float nz = fract(sin(dot(floor(vWorld.xz * 11.0 + vWorld.y * 7.0), vec2(12.9898, 78.233))) * 43758.5453);\n" +
+            "    col *= mix(1.0, 0.58 + 0.22 * nz, gr * 0.65);\n" +
+            "    col = mix(col, col * vec3(1.06, 0.96, 0.80), gr * 0.4);\n" +
+            "    col *= mix(1.0, 0.42, clamp(-N.y, 0.0, 1.0) * 0.85);\n" +
+            "  }\n" +
             // v10 fur (gorilla Rakshas): soft wrap light, back-lit sheen, fine strand noise near the camera
             "  if (uMode == 7) {\n" +
             "    float wrap = clamp((dot(N, uSunDir) + 0.45) / 1.45, 0.0, 1.0);\n" +
@@ -225,6 +251,7 @@ public final class Shaders {
             "uniform mat4 uModel;\n" +
             "uniform mat4 uLightVP;\n" +
             "uniform vec4 uBones[66];\n" +
+            "uniform vec3 uSkinTone;\n" +
             "layout(location = 0) in vec3 aPos;\n" +
             "layout(location = 1) in vec3 aNormal;\n" +
             "layout(location = 2) in vec2 aUV;\n" +
@@ -253,8 +280,10 @@ public final class Shaders {
             "  vec4 wp = uModel * vec4(sp, 1.0);\n" +
             "  vWorld = wp.xyz;\n" +
             "  vNormal = mat3(uModel) * sn;\n" +
-            "  vColor = vec3(1.0);\n" +
-            "  vUV = aUV;\n" +
+            // v11 complexion: exporter offsets skin-vertex UVs by +2 -> tint only skin, clothes/hair/eyes untouched
+            "  float sk = step(1.5, aUV.x);\n" +
+            "  vColor = mix(vec3(1.0), uSkinTone, sk);\n" +
+            "  vUV = vec2(aUV.x - 2.0 * sk, aUV.y);\n" +
             "  vShadow = uLightVP * wp;\n" +
             "  gl_Position = uVP * wp;\n" +
             "}\n";

@@ -83,6 +83,7 @@ public class HudView extends View {
     private final RectF[] rHeroTiles = new RectF[Heroes.COUNT];
     private final Bitmap[] heroPortrait = new Bitmap[Heroes.COUNT];
     private String heroMsg = null; private float heroMsgT = 0f;
+    private final RectF[] rTone = newRects(GameState.SKIN_TONES.length);   // v11 complexion swatches
     private int royaleTarget = -1;
     private long royaleStartNs = 0L;
     private float royaleShownResult = 0f;
@@ -703,7 +704,29 @@ public class HudView extends View {
         else if (own) ui.goldButton(c, rHeroAction, "SELECT", Heroes.NAME[sel], t, pressed(rHeroAction));
         else ui.goldButton(c, rHeroAction, "BUY  " + Heroes.COST[sel] + " GEMS", gs.gold >= Heroes.COST[sel] ? "UNLOCK HERO" : "NEED " + (Heroes.COST[sel] - gs.gold) + " MORE GEMS", t, pressed(rHeroAction));
         if (heroMsg != null && heroMsgT > t) ui.text(c, heroMsg, w * 0.5f, h * 0.95f, u * 0.026f, UiKit.GOLD, Paint.Align.CENTER, false);
-        ui.text(c, "DRAG TO ROTATE", w * 0.5f, h * 0.9f, u * 0.018f, Color.argb(150, 255, 255, 255), Paint.Align.CENTER, false);
+        // ---- v11 complexion picker (BGMI-style), applies live to the 3D preview + in match
+        {
+            int nT = GameState.SKIN_TONES.length;
+            float sw = u * 0.058f, gap = u * 0.014f, tot = nT * sw + (nT - 1) * gap, x0 = w * 0.5f - tot * 0.5f, y0 = h * 0.775f;
+            RectF bar = new RectF(x0 - u * 0.02f, y0 - u * 0.05f, x0 + tot + u * 0.02f, y0 + sw + u * 0.032f);
+            p.setStyle(Paint.Style.FILL); p.setColor(Color.argb(170, 6, 9, 16)); c.drawRoundRect(bar, u * 0.02f, u * 0.02f, p);
+            ui.text(c, "COMPLEXION \u2022 " + GameState.SKIN_TONE_NAMES[gs.complexion], w * 0.5f, y0 - u * 0.016f, u * 0.018f, UiKit.GOLD, Paint.Align.CENTER, false);
+            for (int k = 0; k < nT; k++) {
+                RectF r = rTone[k];
+                r.set(x0 + k * (sw + gap), y0, x0 + k * (sw + gap) + sw, y0 + sw);
+                float[] m = GameState.SKIN_TONES[k];
+                int col = Color.rgb(Math.min(255, (int) (206 * m[0])), Math.min(255, (int) (150 * m[1])), Math.min(255, (int) (116 * m[2])));
+                float rr = sw * 0.5f * (pressed(r) ? 0.9f : 1f);
+                p.setStyle(Paint.Style.FILL); p.setAlpha(255);
+                p.setShader(new RadialGradient(r.centerX() - rr * 0.3f, r.centerY() - rr * 0.3f, rr * 1.3f, new int[]{Color.argb(255, Math.min(255, Color.red(col) + 40), Math.min(255, Color.green(col) + 35), Math.min(255, Color.blue(col) + 30)), col}, null, Shader.TileMode.CLAMP));
+                c.drawCircle(r.centerX(), r.centerY(), rr, p); p.setShader(null);
+                if (k == 0) ui.text(c, "A", r.centerX(), r.centerY() + u * 0.008f, u * 0.022f, Color.argb(200, 40, 30, 20), Paint.Align.CENTER, false);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * (k == gs.complexion ? 0.006f : 0.002f));
+                p.setColor(k == gs.complexion ? UiKit.GOLD : Color.argb(120, 255, 255, 255));
+                c.drawCircle(r.centerX(), r.centerY(), rr + u * 0.004f, p); p.setStyle(Paint.Style.FILL);
+            }
+        }
+        ui.text(c, "DRAG TO ROTATE", w * 0.5f, h * 0.73f, u * 0.016f, Color.argb(150, 255, 255, 255), Paint.Align.CENTER, false);
         rHeroBack.set(w * 0.02f, h * 0.025f, w * 0.13f, h * 0.115f);
         ui.darkButton(c, rHeroBack, "BACK", UiKit.TEXT, pressed(rHeroBack), false);
     }
@@ -2905,9 +2928,10 @@ public class HudView extends View {
             case GameState.SCREEN_LOBBY:
                 if (modePicker) return new RectF[]{rBack, rModeOpts[0], rModeOpts[1], rModeOpts[2], rModeOpts[3]};
                 if (heroOpen) {
-                    RectF[] b = new RectF[Heroes.COUNT + 2];
+                    RectF[] b = new RectF[Heroes.COUNT + 2 + rTone.length];
                     b[0] = rHeroBack; b[1] = rHeroAction;
                     System.arraycopy(rHeroTiles, 0, b, 2, Heroes.COUNT);
+                    System.arraycopy(rTone, 0, b, 2 + Heroes.COUNT, rTone.length);
                     return b;
                 }
                 if (royaleOpen) return new RectF[]{rRoyaleBack, rRoyaleSpin, rSkinBtn[0], rSkinBtn[1], rSkinBtn[2], rSkinBtn[3], rSkinBtn[4]};
@@ -2945,6 +2969,7 @@ public class HudView extends View {
                     heroMsgT = gs.clock + 2.5f;
                     return;
                 }
+                for (int i = 0; i < rTone.length; i++) if (b == rTone[i]) { gs.setComplexion(i); if (gs.sound != null) gs.sound.uiSwitch(); return; }
                 for (int i = 0; i < Heroes.COUNT; i++) if (b == rHeroTiles[i]) { gs.heroPreview = i; if (gs.sound != null) gs.sound.uiSwitch(); return; }
                 return;
             }

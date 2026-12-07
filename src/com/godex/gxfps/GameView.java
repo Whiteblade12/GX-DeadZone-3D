@@ -145,6 +145,9 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private final GxAssets.GpuMesh[] gemMesh = new GxAssets.GpuMesh[4];
     /** v11 weapon skin used by the next drawSoldier() call (0 = factory) */
     private int drawGunSkin = 0;
+    /** v11 complexion index for the next drawSoldier() call (0 = baked default) */
+    private int drawTone = 0;
+    private int uSkinToneLoc = -1, uBaseYLoc = -1;
     private final GxAssets.GpuMesh[] decoMesh = new GxAssets.GpuMesh[BigMap.DECO_COUNT];
     private static final String[] DECO_FILES = {"hh_crypt", "hh_gravestone", "hh_grave_a", "hh_pumpkin_orange_jackolantern", "hh_post_skull",
             "hh_lantern_standing", "hh_coffin", "hh_arch_gate", "hh_character_ghost", "hh_fence", "hh_fire_basket", null};
@@ -259,6 +262,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         progSky = Shaders.link(Shaders.SKY_VS, Shaders.SKY_FS);
         fetchUniforms(progStatic, uS);
         fetchUniforms(progSkin, uK);
+        uSkinToneLoc = GLES30.glGetUniformLocation(progSkin, "uSkinTone");
+        uBaseYLoc = GLES30.glGetUniformLocation(progStatic, "uBaseY");
         uDSLightVP = GLES30.glGetUniformLocation(progDepthStatic, "uLightVP");
         uDSModel = GLES30.glGetUniformLocation(progDepthStatic, "uModel");
         uDSInst = GLES30.glGetUniformLocation(progDepthStatic, "uInst");
@@ -961,10 +966,11 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             float bodyYaw = (gs.tppBlend > 0.5f) ? gs.bodyYaw : gs.yaw;
             drawHuman = gs.playerHuman;
             drawGunSkin = gs.store != null ? gs.store.equippedSkin(gs.currentWeapon) : 0;
+            drawTone = gs.complexion;
             drawSoldier(0, gs.posX, gs.posY - (swim ? 0.95f : 0f), gs.posZ, bodyYaw, gs.airPhase != GameState.AIR_NONE ? 0f : gs.pitch,
                     gs.playerSpeedBlend, gs.isSprinting, gs.crouchBlend, gs.onGround || swim, gs.playerAnimPhase,
                     gs.currentWeapon, gs.weaponRecoil, gs.muzzleTimer > 0f, false, 0f, ads);
-            drawHuman = -1; drawGunSkin = 0;
+            drawHuman = -1; drawGunSkin = 0; drawTone = 0;
             if (gs.airPhase == GameState.AIR_CHUTE && gs.br != null) drawChuteAt(gs.posX, gs.posY, gs.posZ, gs.bodyYaw, gs.br.chuteBlend, gs.chuteSkin);
             if (gs.zipLine >= 0 && cube != null) {          // trolley + handle bar on the cable
                 float ty = gs.posY + BigMap.ZIP_HANG;
@@ -1012,11 +1018,11 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             if (e.muzzleFlash > 0f) ads = Math.max(ads, 0.75f);
             if (e.human < 0) { int[] bp = gs.botPool; e.human = bp[(humanCounter++ * 5 + e.type) % bp.length]; }
             drawHuman = e.human;
-            { int hsh = (e.netId * 0x9E3779B1) >>> 16; drawGunSkin = (hsh % 100) < 35 ? 1 + (hsh / 100) % (Store.WSKIN.length - 1) : 0; }
+            { int hsh = (e.netId * 0x9E3779B1) >>> 16; drawGunSkin = (hsh % 100) < 35 ? 1 + (hsh / 100) % (Store.WSKIN.length - 1) : 0; drawTone = (hsh >>> 5) % GameState.SKIN_TONES.length; }
             drawSoldier(skin, e.x, e.visualY, e.z, e.yaw, e.aimPitch, e.speedBlend, e.speedBlend > 0.8f,
                     e.crouchBlend, true, e.animPhase, e.weaponType, e.recoilKick, e.muzzleFlash > 0f,
                     e.hurtFlash > 0f, e.alive ? 0f : Math.max(0.001f, e.deathAnim), ads);
-            drawHuman = -1; drawGunSkin = 0;
+            drawHuman = -1; drawGunSkin = 0; drawTone = 0;
             if (e.airPhase == GameState.AIR_CHUTE) drawChuteAt(e.x, e.visualY, e.z, e.yaw, 1f, (i * 7 + 3) % IslandRenderer.CHUTE_SKINS);
             poseAir = 0;
         }
@@ -1104,9 +1110,10 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         float idle = gs.clock * 1.4f;
         drawHuman = gs.heroPreview >= 0 ? gs.heroPreview : gs.playerHuman;
         drawGunSkin = gs.store != null ? gs.store.equippedSkin(gs.lobbyWeapon) : 0;
+        drawTone = gs.complexion;
         drawSoldier(0, 0f, 0f, 0f, (float) Math.PI + gs.lobbySpin, 0.02f, 0f, false, 0f, true, idle,
                 gs.lobbyWeapon, 0f, false, false, 0f, 0f);
-        drawHuman = -1; drawGunSkin = 0;
+        drawHuman = -1; drawGunSkin = 0; drawTone = 0;
         Matrix.setIdentityM(modelMat, 0);
     }
 
@@ -1492,7 +1499,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         float spec = sh < 0.5f ? 0.05f : (t == VehicleTypes.TANK || t == VehicleTypes.ARMORED ? 0.35f : 0.85f);
         GxAssets.GpuMesh body = vehMesh[t] != null ? vehMesh[t] : jeep;
-        drawStatic(body, texWhite, charRoot, vr, vg, vb, 1f, 0f, spec, 0.2f, sh < 0.5f ? 0 : 6);     // v10 clear-coat
+        if (!shadowPass && uBaseYLoc >= 0) { GLES30.glUseProgram(progStatic); GLES30.glUniform1f(uBaseYLoc, y); }
+        drawStatic(body, texWhite, charRoot, vr, vg, vb, 1f, 0f, spec, 0.2f, sh < 0.5f ? 0 : 9);     // v11 car paint (flakes, horizon reflections, grime)
         // emergency light bar flash
         if (!shadowPass && VehicleTypes.canSiren(t) && sh > 0.5f && ((int) (gs.clock * 4f) & 1) == 0 && muzzle != null) {
             Matrix.setIdentityM(tmpMat, 0);
@@ -2001,6 +2009,8 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             GLES30.glUniform1f(uK[U_UNLIT], 0f);
             GLES30.glUniform1f(uK[U_SPEC], 0.55f);
             GLES30.glUniform1f(uK[U_RIM], 0.30f);
+            { float[] st = GameState.SKIN_TONES[drawTone >= 0 && drawTone < GameState.SKIN_TONES.length ? drawTone : 0];
+              if (uSkinToneLoc >= 0) GLES30.glUniform3f(uSkinToneLoc, st[0], st[1], st[2]); }
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex);
             for (int i = 0; i < 5; i++) GLES30.glEnableVertexAttribArray(i);

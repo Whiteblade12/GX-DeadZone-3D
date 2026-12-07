@@ -182,7 +182,13 @@ public class GameState {
     public static float qaX = -1f, qaZ = -1f, qaYaw = 0f;
     public static boolean qaRak = false;
     public static boolean qaChute = false;
-    public static boolean qaGems = false;    // v11 QA: one gem of each tier in front of the player   // v10.2 QA: spawn under an open canopy 220 m up
+    public static boolean qaGems = false;
+    // v11 complexion (BGMI-style): multiplier on the hero's baked skin; only skin-tagged vertices are tinted
+    public static final String[] SKIN_TONE_NAMES = {"DEFAULT", "FAIR", "WHEATISH", "MEDIUM", "TAN", "DUSKY", "DEEP"};
+    public static final float[][] SKIN_TONES = {{1f, 1f, 1f}, {1.22f, 1.17f, 1.12f}, {1.10f, 1.03f, 0.92f}, {0.97f, 0.90f, 0.82f},
+            {0.86f, 0.74f, 0.62f}, {0.70f, 0.57f, 0.48f}, {0.52f, 0.41f, 0.34f}};
+    public int complexion = 0;
+    public void setComplexion(int i) { complexion = Math.max(0, Math.min(SKIN_TONES.length - 1, i)); prefs.edit().putInt("complexion", complexion).apply(); }    // v11 QA: one gem of each tier in front of the player   // v10.2 QA: spawn under an open canopy 220 m up
     public static int qaVeh = -1;          // v10 QA: seat the player in this vehicle type + park a showroom row
     public static int qaSpeed = 1;      // QA only: extra simulation steps per frame (fast-forward a match)
     public int coins = 0, fragCount = 0, smokeCount = 0, grenadeMode = 0;
@@ -380,6 +386,7 @@ public class GameState {
         // v11: GOLD -> GEMS (same wallet key so balances carry over) + one-time GX Store launch gift
         if (!prefs.getBoolean("v11_gem_gift", false)) { gold += 500; prefs.edit().putBoolean("v11_gem_gift", true).putInt("gold", gold).apply(); }
         this.store = new Store(this, prefs);
+        this.complexion = Math.max(0, Math.min(SKIN_TONES.length - 1, prefs.getInt("complexion", 0)));
         this.sensCam = prefs.getFloat("sens_cam", 1f);
         this.sensAds = prefs.getFloat("sens_ads", 1f);
         this.graphicsQuality = prefs.getInt("gfx", 1);
