@@ -1058,7 +1058,8 @@ layout = {
               "state": p["state"], "food": p["food"], "foodHi": p["foodHi"], "hp": p["hp"], "buff": p["buff"]} for p in pois],
     "buildings": buildings,
     "walls": walls,
-    "roads": [{"kind": r["kind"], "w": r["w"], "pts": [[p[0], p[1]] for p in r["pts"][::2]]} for r in road_data],
+    "roads": [{"kind": r["kind"], "w": r["w"], "pts": [[p[0], p[1]] for p in (r["pts"][::2] + ([r["pts"][-1]] if (len(r["pts"]) - 1) % 2 else []))]}
+              for r in road_data],   # v10.1: keep the true end point (junction) when down-sampling
     "bridges": bridges,
     "trees": trees,
     "rocks": rocks,
@@ -1071,4 +1072,13 @@ with open(OUT + "/map/bharat_layout.json", "w", encoding="utf-8") as f:
     json.dump(layout, f, separators=(",", ":"), ensure_ascii=False)
 log("layout saved", os.path.getsize(OUT + "/map/bharat_layout.json"), "buildings", len(buildings), "trees", len(trees),
     "rocks", len(rocks), "bridges", len(bridges), "landmarks", len(landmarks))
+# v10.1: repair pass - dead ends, road-following bridges, steep banks; then sync the colour maps
+import shutil, subprocess
+_here = os.path.dirname(os.path.abspath(__file__))
+shutil.copy(OUT + "/map/bharat_layout.json", OUT + "/map/_layout_prefix.json")
+subprocess.check_call([sys.executable, _here + "/fix_roads.py", OUT])
+for _img in ("bharat_color.jpg", "bharat_mini.jpg"):
+    subprocess.check_call([sys.executable, _here + "/repaint_roads.py", OUT + "/map/_layout_prefix.json",
+                           OUT + "/map/bharat_layout.json", OUT + "/map/" + _img])
+os.remove(OUT + "/map/_layout_prefix.json")
 print("BHARAT_DONE")

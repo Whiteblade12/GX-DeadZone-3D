@@ -138,6 +138,7 @@ public class Level {
         public Terrain terrain;          // v6: heightfield (null = flat y=0 arena)
         public SpatialGrid grid;         // v6: broadphase (null = linear scans on small maps)
         public BigMap.Data big;          // v6: island metadata (POIs, chunks, proxies)
+        public Bridges bridges;          // v10.1: road-following bridge decks (Bharat map)
         public boolean training;         // v6: training ground
         public float playerX, playerY, playerZ, playerYaw;
         public final List<WallBox> walls = new ArrayList<WallBox>();

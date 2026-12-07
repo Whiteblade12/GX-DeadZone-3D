@@ -1036,6 +1036,7 @@ public class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             drawZipCables();
         }
         island.drawBuildings(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
+        island.drawBridges(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);   // v10.1
         island.drawVegetation(vpMat, camPos[0], camPos[2], focusX, focusZ, SHADOW_HALF + 6f);
         Matrix.setIdentityM(modelMat, 0);
     }

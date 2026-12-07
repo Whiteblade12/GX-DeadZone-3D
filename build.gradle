@@ -10,8 +10,8 @@ android {
         applicationId "com.godex.gxfps"
         minSdk 26
         targetSdk 34
-        versionCode 11
-        versionName "10.0"
+        versionCode 12
+        versionName "10.1"
     }
 
     sourceSets {

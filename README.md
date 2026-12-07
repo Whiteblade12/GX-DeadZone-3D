@@ -1,4 +1,4 @@
-# Bharat Battle Royale by GX Studio (v10.0)
+# Bharat Battle Royale by GX Studio (v10.1)
 
 A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by **GX Studio**, inspired by Free Fire and BGMI.
 
@@ -20,6 +20,25 @@ A **True 3D OpenGL ES 3.0** Android battle-royale shooter (`com.godex.gxfps`) by
 | ![charminar](screenshots/v8_11_charminar.jpg) | ![sou](screenshots/v8_12_statue_of_unity.jpg) |
 
 <p align="center"><img src="art/app_icon_512.png" width="160" alt="Bharat Battle Royale app icon"/></p>
+
+## What's new in v10.1: every road and bridge checked and rebuilt
+
+Every road and bridge on the Bharat map was checked with a new audit tool (`tools/qa/audit_roads.py`). It found **65 dead-end roads, 15 stretches of road over water with no bridge, 42 broken "box" bridges, 8 bridges standing on dry road and 8 duplicate bridges**. A new repair pass (`tools/bake/fix_roads.py`, now run automatically at the end of `gen_bharat.py`) fixes all of them:
+
+- **No dead ends.** Junction end points that the old export dropped are restored, and every road end is snapped onto the road it meets. Coastal town streets that ran into the sea are joined by smooth land-only link roads that avoid buildings (for example the Mumbai seafront). Leftover stubs are trimmed back to their junction. Result: **0 dead ends**.
+- **Bridges follow their road.** There are 47 bridges, each a 2 m polyline that follows the road over real water only. The deck starts level with the approach road, rises at most 10 % to clear the water and never sinks into the bank. Where one bank is a cliff, the deck either continues as a viaduct on piers or the high bank is cut back.
+- **What a bridge looks like.** The asphalt, edge lines and centre line now carry straight across the bridge. Each bridge has a concrete deck and side beams, a low wall with a steel post-and-rail barrier, and two-column piers with a cap beam. The barrier opens wherever another road joins the bridge.
+- **Moving on bridges.** Players, bots and every vehicle can now walk or drive across, and the barriers stop you falling off. In v10, vehicles dropped into the river under bridges. Boats cannot pass under low decks.
+- **Map images match the roads.** The terrain colour map and the minimap were repainted to match: removed stubs are painted over and the new link roads are painted in.
+- **No new road clashes.** No buildings, landmarks or walls are on any road (audit: `building_on_road: 0`).
+
+| Audit before and after (red = dead end, cyan = no bridge, magenta = bridge) | |
+|---|---|
+| ![audit](screenshots/v101_audit_before_after.jpg) | |
+| **Walking across a highway bridge** | **Jeep driving across a river bridge** |
+| ![walk](screenshots/v101_bridge_walk.jpg) | ![jeep](screenshots/v101_jeep_on_bridge.jpg) |
+| **Viaduct piers seen from the river bank** | **Varanasi: bridges meeting over the Ganga** |
+| ![piers](screenshots/v101_viaduct_piers.jpg) | ![junction](screenshots/v101_varanasi_junction.jpg) |
 
 ## What's new in v10.0: 20 Blender heroes, Blender vehicles, gorilla Rakshas, ziplines
 

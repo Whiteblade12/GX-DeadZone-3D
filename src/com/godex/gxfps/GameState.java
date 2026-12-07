@@ -587,7 +587,7 @@ public class GameState {
             float[] vd = map.vehicles.get(i);
             Vehicle v = new Vehicle();
             v.type = VehicleTypes.clampType((int) vd[0]);
-            v.x = vd[1]; v.z = vd[2]; v.yaw = vd[3]; v.y = groundY(v.x, v.z);
+            v.x = vd[1]; v.z = vd[2]; v.yaw = vd[3]; v.y = vehGroundY(v.x, v.z, 1e4f);
             v.hp = v.maxHp = VehicleTypes.HP[v.type];
             v.bob = i * 0.73f;
             v.tint = (i * 37 % 100) / 100f;
@@ -1422,19 +1422,19 @@ public class GameState {
             else { if (Math.abs(v.speed) > 7f) crashFx(v); v.speed *= -0.25f; }
             if (!vehicleBlocked(v, v.x, nz)) v.z = nz;
             else { if (Math.abs(v.speed) > 7f) crashFx(v); v.speed *= -0.25f; }
-            float gyv = groundY(v.x, v.z);
+            float gyv = vehGroundY(v.x, v.z, v.y);
             v.y += (gyv - v.y) * Math.min(1f, dt * 12f);
             if (map.terrain != null) {
                 float hl = Math.min(2.4f, VehicleTypes.HALF_L[T] * 0.75f), hw = Math.min(1.1f, VehicleTypes.HALF_W[T] * 0.8f);
                 float fx2 = fx * hl, fz2 = fz * hl;
                 float rx2 = (float) Math.cos(v.yaw) * hw, rz2 = -(float) Math.sin(v.yaw) * hw;
-                float tp = (float) Math.atan2(groundY(v.x + fx2, v.z + fz2) - groundY(v.x - fx2, v.z - fz2), hl * 2f);
-                float tr = (float) Math.atan2(groundY(v.x + rx2, v.z + rz2) - groundY(v.x - rx2, v.z - rz2), hw * 2f);
+                float tp = (float) Math.atan2(vehGroundY(v.x + fx2, v.z + fz2, v.y) - vehGroundY(v.x - fx2, v.z - fz2, v.y), hl * 2f);
+                float tr = (float) Math.atan2(vehGroundY(v.x + rx2, v.z + rz2, v.y) - vehGroundY(v.x - rx2, v.z - rz2, v.y), hw * 2f);
                 if (twoW) tr = 0f;
                 v.pitch += (tp - v.pitch) * Math.min(1f, dt * 8f);
                 v.roll += (tr + v.lean - v.roll) * Math.min(1f, dt * 8f);
                 v.speed -= (float) Math.sin(v.pitch) * (T == VehicleTypes.TANK ? 3f : 6f) * dt * Math.signum(v.speed == 0f ? 1f : v.speed);
-                if (inWater(v.x, v.z)) {
+                if (inWater(v.x, v.z) && v.y < SWIM_Y + 0.6f) {      // v10.1: not while driving over a bridge
                     v.speed *= (float) Math.exp(-3f * dt);
                     if (T != VehicleTypes.TANK && v.y < SWIM_Y + 0.05f) v.hp -= 25f * dt;  // engine flooding
                 }
@@ -1486,6 +1486,14 @@ public class GameState {
         for (int k = -n; k <= n; k++) {
             float o = hl * k / (float) n * (n == 0 ? 0f : 1f);
             if (collidesVehicle(x + fx * o, z + fz * o, hw)) return true;
+            if (map.bridges != null) {                    // v10.1: bridge parapets; boats cannot pass under low decks
+                float px = x + fx * o, pz = z + fz * o;
+                if (map.bridges.railHit(px, v.y, pz, hw, 1.6f)) return true;
+                if (T == VehicleTypes.BOAT) {
+                    float d = map.bridges.deckY(px, pz);
+                    if (!Float.isNaN(d) && d - 1.1f < v.y + 1.7f) return true;
+                }
+            }
         }
         // other vehicles
         for (int i = 0; i < vehicles.size(); i++) {
@@ -1631,8 +1639,22 @@ public class GameState {
         return map.terrain != null && map.terrain.height(x, z) < SWIM_Y + 0.05f;
     }
 
+    /** v10.1: terrain or bridge deck under a vehicle at height vy. */
+    public float vehGroundY(float x, float z, float vy) {
+        float g = groundY(x, z);
+        if (map.bridges != null) {
+            float d = map.bridges.supportY(x, z, vy, 1.4f);
+            if (!Float.isNaN(d) && d > g) g = d;
+        }
+        return g;
+    }
+
     public float computeSupportY(float x, float curY, float z, boolean allowGlooTop) {
         float bestY = groundY(x, z);
+        if (map.bridges != null) {                       // v10.1 bridge decks
+            float d = map.bridges.supportY(x, z, curY, 0.62f);
+            if (!Float.isNaN(d) && d > bestY) bestY = d;
+        }
         SpatialGrid g = map.grid;
         int nSt = g != null ? g.query(SpatialGrid.CAT_STAIR, x - 0.3f, z - 0.3f, x + 0.3f, z + 0.3f, qStair) : map.stairs.size();
         int nSl = g != null ? g.query(SpatialGrid.CAT_SLAB, x, z, x, z, qSlab) : map.slabs.size();
@@ -1695,6 +1717,7 @@ public class GameState {
 
         float yFoot = y + 0.42f; // allow stepping onto low sills/stairs <= 0.42m
         float yHead = y + h;
+        if (map.bridges != null && map.bridges.railHit(x, y, z, r, h)) return true;   // v10.1 parapets
 
         SpatialGrid g = map.grid;
         // 1. Building WallBoxes (respects real doorways & upper/lower floors!)

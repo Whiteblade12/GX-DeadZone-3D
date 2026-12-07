@@ -53,6 +53,8 @@ public final class IslandRenderer {
     // v9: terrain-hugging road ribbons (built on the worker thread, uploaded only near the camera)
     private volatile MeshBuilder.Mesh[] roadCpu;
     private GxAssets.GpuMesh[] roadGpu;
+    private volatile MeshBuilder.Mesh[] bridgeCpu;   // v10.1 bridge structures (deck, parapets, piers)
+    private GxAssets.GpuMesh[] bridgeGpu;
     private int[] nBroad, nPine, nRock, nPalm;
     // v9 Blender trees: 0 neem, 1 peepal, 2 banyan, 3 pine, 4 palm, 5 bush; [species][lod0, lod1, impostor]
     static final String[] TREE_SP = {"neem", "peepal", "banyan", "pine", "palm", "bush"};
@@ -166,6 +168,8 @@ public final class IslandRenderer {
         chunkRequested = new boolean[NC];
         roadCpu = null;
         roadGpu = new GxAssets.GpuMesh[NC];
+        bridgeCpu = null;
+        bridgeGpu = new GxAssets.GpuMesh[NC];
         proxy = new GxAssets.GpuMesh[NC];
         for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
             int c = cz * C + cx;
@@ -233,6 +237,7 @@ public final class IslandRenderer {
             freeChunk(c);
             if (proxy[c] != null) GLES30.glDeleteBuffers(1, new int[]{proxy[c].vbo}, 0);
             if (roadGpu != null && roadGpu[c] != null) { GLES30.glDeleteBuffers(1, new int[]{roadGpu[c].vbo}, 0); roadGpu[c] = null; }
+            if (bridgeGpu != null && bridgeGpu[c] != null) { GLES30.glDeleteBuffers(1, new int[]{bridgeGpu[c].vbo}, 0); bridgeGpu[c] = null; }
             int[] ib = {instBroad[c], instPine[c], instRock[c], instPalm[c]};
             for (int b : ib) if (b != 0) GLES30.glDeleteBuffers(1, new int[]{b}, 0);
             if (instSp != null) for (int i = 0; i < 6; i++) if (instSp[i][c] != 0) { GLES30.glDeleteBuffers(1, new int[]{instSp[i][c]}, 0); instSp[i][c] = 0; }
@@ -286,6 +291,12 @@ public final class IslandRenderer {
         } catch (Throwable ex) {
             CrashGuard.recovered("roads", ex);
         }
+        try {
+            Level.MapDef m0 = map;
+            if (m0 != null && m0.bridges != null) bridgeCpu = m0.bridges.buildMeshes(t);
+        } catch (Throwable ex) {
+            CrashGuard.recovered("bridges", ex);
+        }
         while (running) {
             Integer c = requests.poll();
             if (c == null) {
@@ -329,13 +340,17 @@ public final class IslandRenderer {
             chunkMeshes[c] = g;
         }
         int rebuilt = 0, roadUp = 0;
-        MeshBuilder.Mesh[] rc = roadCpu;
+        MeshBuilder.Mesh[] rc = roadCpu, bc = bridgeCpu;
         for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
             int c = cz * C + cx;
             float dist = rectDist(camX, camZ, cx * cs, cz * cs, (cx + 1) * cs, (cz + 1) * cs);
             if (rc != null && rc[c] != null) {
                 if (roadGpu[c] == null && dist < ROAD_R && roadUp < 1) { roadGpu[c] = GxAssets.fromMeshBuilder(rc[c]); roadUp++; }
                 else if (roadGpu[c] != null && dist > ROAD_R + 140f) { GLES30.glDeleteBuffers(1, new int[]{roadGpu[c].vbo}, 0); roadGpu[c] = null; }
+            }
+            if (bc != null && bc[c] != null) {
+                if (bridgeGpu[c] == null && dist < BRIDGE_R && roadUp < 2) { bridgeGpu[c] = GxAssets.fromMeshBuilder(bc[c]); roadUp++; }
+                else if (bridgeGpu[c] != null && dist > BRIDGE_R + 140f) { GLES30.glDeleteBuffers(1, new int[]{bridgeGpu[c].vbo}, 0); bridgeGpu[c] = null; }
             }
             int lod = dist < 140f ? 0 : (dist < 420f ? 1 : (dist < 900f ? 2 : 3));
             if (chunkLod[c] < 0) lod = Math.max(lod, chunkVbo[c] == 0 && rebuilt > 40 ? 3 : lod);
@@ -447,6 +462,27 @@ public final class IslandRenderer {
     }
 
     static final float ROAD_R = 380f;
+
+    static final float BRIDGE_R = 520f;
+
+    /** v10.1: bridge structures (concrete decks, parapets, piers); drawn in the main and the shadow pass. */
+    public void drawBridges(float[] vp, float camX, float camZ, float focusX, float focusZ, float shadowHalf) {
+        if (map == null || bridgeGpu == null) return;
+        float cs = t.chunkSize;
+        boolean sp = gv.isShadowPass();
+        for (int cz = 0; cz < C; cz++) for (int cx = 0; cx < C; cx++) {
+            int c = cz * C + cx;
+            if (bridgeGpu[c] == null) continue;
+            float x0 = cx * cs, z0 = cz * cs, x1 = x0 + cs, z1 = z0 + cs;
+            if (sp) {
+                if (focusX + shadowHalf < x0 || focusX - shadowHalf > x1 || focusZ + shadowHalf < z0 || focusZ - shadowHalf > z1) continue;
+            } else {
+                if (rectDist(camX, camZ, x0, z0, x1, z1) > BRIDGE_R) continue;
+                if (!visible(vp, x0, cMinY[c] - 30f, z0, x1, cMaxY[c] + 12f, z1)) continue;
+            }
+            gv.drawStaticPublic(bridgeGpu[c], gv.worldTex(6), GameView.IDENTITY, 1f, 1f, 1f, 1f, 0f, 0.18f, 0f, 0);
+        }
+    }
 
     /** v9: asphalt road ribbons (main pass only), pulled toward the camera with polygon offset. */
     public void drawRoads(float[] vp, float camX, float camZ) {

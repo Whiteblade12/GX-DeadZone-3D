@@ -5,8 +5,8 @@ package com.godex.gxfps;
  * Roads used to exist only as paint in the 1 m/px macro texture (half-res on <=7 GB phones), which looked
  * blurry and "broken" next to terrain LOD. Here every highway / state road / town street becomes a
  * terrain-hugging asphalt ribbon (resampled every 2.5 m) with gravel shoulders, white edge lines and a dashed
- * centre line, partitioned per terrain chunk so only nearby chunks are drawn. Water crossings are skipped
- * (bridge decks cover them).
+ * centre line, partitioned per terrain chunk so only nearby chunks are drawn. v10.1: over water the ribbon is
+ * laid on the bridge deck (Bridges.deckY), so the asphalt and markings continue across every bridge.
  */
 public final class RoadMeshes {
     private RoadMeshes() {}
@@ -20,6 +20,7 @@ public final class RoadMeshes {
         int C = t.chunks;
         float cs = t.chunkSize;
         MeshBuilder[] mbs = new MeshBuilder[C * C];
+        Bridges br = m.bridges;
         int ri = 0;
         for (float[] r : d.roads) {
             int kind = (int) r[0];
@@ -54,13 +55,23 @@ public final class RoadMeshes {
                     float tl = (float) Math.sqrt(tx * tx + tz * tz); tx /= tl; tz /= tl;
                     float rx = tz, rz = -tx;
                     float hc = t.height(cx, cz);
-                    boolean ok = hc > 0.75f;                      // under water -> bridge deck covers it
+                    // v10.1: on a bridge the ribbon runs over the deck (one continuous road from bank to bank)
+                    float deck = br != null ? br.deckY(cx, cz) : Float.NaN;
+                    boolean onDeck = !Float.isNaN(deck);
+                    boolean ok = onDeck || hc > 0.75f;
                     float[] sec = new float[15];
                     for (int q = 0; q < 5; q++) {
                         float o = OFF[q] * hw + (q == 0 ? -1.3f : (q == 4 ? 1.3f : 0f));
                         float x = cx + rx * o, z = cz + rz * o;
-                        float y = t.height(x, z) + (q == 0 || q == 4 ? 0.03f : lift);
-                        if (q > 0 && q < 4) y = Math.max(y, hc + lift - 0.05f);
+                        float y;
+                        if (onDeck) {
+                            y = deck + (q == 0 || q == 4 ? 0.03f : lift);
+                            float te = t.height(x, z);             // bank end of the deck: never sink under the ground
+                            if (te + 0.03f > y) y = te + (q == 0 || q == 4 ? 0.03f : lift);
+                        } else {
+                            y = t.height(x, z) + (q == 0 || q == 4 ? 0.03f : lift);
+                            if (q > 0 && q < 4) y = Math.max(y, hc + lift - 0.05f);
+                        }
                         sec[q * 3] = x; sec[q * 3 + 1] = y; sec[q * 3 + 2] = z;
                     }
                     if (prevOk && ok && prevC != null) {

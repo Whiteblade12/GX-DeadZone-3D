@@ -140,14 +140,8 @@ public final class BigMap {
             }
         }
 
-        // bridges (axis-aligned decks along the dominant direction) + rails + piers
-        JSONArray br = L.getJSONArray("bridges");
-        for (int i = 0; i < br.length(); i++) {
-            JSONObject o = br.getJSONObject(i);
-            float x0 = (float) o.getDouble("x0"), z0 = (float) o.getDouble("z0"), x1 = (float) o.getDouble("x1"), z1 = (float) o.getDouble("z1");
-            float y = (float) o.getDouble("y"), w = (float) o.getDouble("w");
-            addBridge(m, x0, z0, x1, z1, y, w);
-        }
+        // v10.1: bridges follow their road (oriented polyline decks, see Bridges / tools/bake/fix_roads.py)
+        m.bridges = Bridges.load(L.getJSONArray("bridges"), m.worldSize);
 
         // vegetation & rocks -> collision props (rendered instanced per chunk)
         JSONArray tr = L.getJSONArray("trees");
@@ -549,26 +543,6 @@ public final class BigMap {
         m.slabs.add(new Level.FloorSlab(x0 - 0.3f, z0 - 0.3f, x1 + 0.3f, z1 + 0.3f, h2 + 0.2f, 0.26f, 6));
         LOOT.add(new float[]{-8f, 0.02f, -3f}); LOOT.add(new float[]{8f, 0.02f, -3f}); LOOT.add(new float[]{0f, h1 + 0.02f, -6f});
         LOOT.add(new float[]{-11f, 0.02f, -10f});
-    }
-
-    private static void addBridge(Level.MapDef m, float x0, float z0, float x1, float z1, float y, float w) {
-        boolean ns = Math.abs(z1 - z0) >= Math.abs(x1 - x0);
-        float hw = w * 0.5f;
-        if (ns) {
-            float xc = (x0 + x1) * 0.5f, za = Math.min(z0, z1) - 6f, zb = Math.max(z0, z1) + 6f;
-            float xa = Math.min(x0, x1) - hw, xb = Math.max(x0, x1) + hw;
-            m.slabs.add(new Level.FloorSlab(xa, za, xb, zb, y, 0.6f, 6));
-            m.walls.add(new Level.WallBox(xa - 0.3f, y, za, xa, y + 1.1f, zb, 6));
-            m.walls.add(new Level.WallBox(xb, y, za, xb + 0.3f, y + 1.1f, zb, 6));
-            for (float z = za + 12f; z < zb - 8f; z += 24f) m.walls.add(new Level.WallBox(xc - 1.2f, -8f, z - 1.2f, xc + 1.2f, y - 0.6f, z + 1.2f, 6));
-        } else {
-            float zc = (z0 + z1) * 0.5f, xa = Math.min(x0, x1) - 6f, xb = Math.max(x0, x1) + 6f;
-            float za = Math.min(z0, z1) - hw, zb = Math.max(z0, z1) + hw;
-            m.slabs.add(new Level.FloorSlab(xa, za, xb, zb, y, 0.6f, 6));
-            m.walls.add(new Level.WallBox(xa, y, za - 0.3f, xb, y + 1.1f, za, 6));
-            m.walls.add(new Level.WallBox(xa, y, zb, xb, y + 1.1f, zb + 0.3f, 6));
-            for (float x = xa + 12f; x < xb - 8f; x += 24f) m.walls.add(new Level.WallBox(x - 1.2f, -8f, zc - 1.2f, x + 1.2f, y - 0.6f, zc + 1.2f, 6));
-        }
     }
 
     // ------------------------------------------------------------------ chunk partition + far proxies
